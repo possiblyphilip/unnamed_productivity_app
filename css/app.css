@@ -172,3 +172,13 @@ button.chip:active { background: var(--chip-line); }
 .small-label .dateinput { margin: 4px 0 0 6px; }
 
 .card { -webkit-touch-callout: none; }
+
+/* Why-this button beside each leaf card */
+.cw { position: relative; }
+.cw .card { padding-right: 56px; }
+.info { position: absolute; top: 50%; right: 4px; transform: translateY(-50%); width: 44px; height: 44px; border: 0; background: transparent; color: var(--card-ink); font: italic 700 0.95rem Georgia, serif; border-radius: 50%; display: flex; align-items: center; justify-content: center; z-index: 3; }
+.info::before { content: ""; position: absolute; width: 24px; height: 24px; border: 1.5px solid currentColor; border-radius: 50%; opacity: 0.55; }
+.info:focus-visible { outline: 3px solid var(--ink); outline-offset: -4px; }
+.card.drag + .info, .card.away + .info, .card.right + .info, .card.left + .info, .card.slide-right + .info { opacity: 0; pointer-events: none; }
+.sheet .why-row { display: flex; gap: 12px; padding: 6px 4px; font-size: 0.95rem; line-height: 1.4; }
+.sheet .why-row b { flex: 0 0 76px; font-weight: 700; }

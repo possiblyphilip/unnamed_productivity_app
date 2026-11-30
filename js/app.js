@@ -393,7 +393,9 @@
     return greetingHtml(x) + '<div class="stack' + (ui.enterOnce ? " enter" : "") + '">' + cards.map(function (c, i) {
       if (c.tags && c.tags.kind === "quiet") { return '<div class="card still">' + esc(c.text) + "</div>"; }
       var away = ui.reject && ui.reject.id === c.id ? " away" : "";
-      return '<button class="card' + away + (fresh && i >= shownN ? " fresh" : "") + '" data-act="pick" data-id="' + esc(c.id) + '">' + esc(c.text) + "</button>";
+      var btn = '<button class="card' + away + (fresh && i >= shownN ? " fresh" : "") + '" data-act="pick" data-id="' + esc(c.id) + '">' + esc(c.text) + "</button>";
+      if (c.opens) { return btn; }
+      return '<div class="cw">' + btn + '<button type="button" class="info" data-act="why" data-id="' + esc(c.id) + '" aria-label="Why this: ' + esc(c.text) + '">i</button></div>';
     }).join("") + "</div>";
   }
 
@@ -458,6 +460,49 @@
       '<p class="sub"></p></header><div class="screen">' + html + "</div>";
   }
 
+  // Why a card is on offer. Only what the app really knows: the goal on the option, what it does for energy and
+  // mood, and any nudge from the lenses that are on now or from past picks. The planner does not keep which lens
+  // caused a nudge, so the lenses are listed together.
+  var GOAL_NAMES = {
+    g_body: "Looking after your body", g_calm: "Staying calm", g_followthrough: "Following through", g_creative: "Making things",
+    g_admin: "Keeping life in order", g_nutrition: "Eating well", g_rest: "Resting", g_joy: "Joy", g_event: "Getting to what is on today",
+    g_ready: "Being ready", g_writing: "Writing"
+  };
+  var SIGNAL_LINES = { energy: ["Takes some energy.", "Gentle on your energy."], overwhelm: ["Can add to overwhelm.", "Eases overwhelm."], mood: ["Can lift your mood.", "Can weigh on your mood."], social: ["Brings other people in.", "Time on your own."] };
+  var HORIZONS = { short: "Pays off today", medium: "Pays off over the next few weeks", long: "Pays off over months" };
+  function whyHtml(x, id) {
+    var card = cardsFor(x).filter(function (c) { return c.id === id; })[0];
+    if (!card) { return "<h2>Why this</h2><p class=\"ask\">That card has moved on.</p>"; }
+    var t = card.tags || {}, rows = [];
+    // Most options inherit their goal from the category they sit under.
+    var gid = t.goal, opt = Planner.OPTIONS.filter(function (o) { return o.id === card.option; })[0], hops = 0, via = null;
+    while (!gid && opt && opt.under && hops++ < 6) {
+      var up = Planner.OPTIONS.filter(function (o) { return o.id === opt.under || o.opens === opt.under; })[0];
+      if (!up) { break; }
+      gid = up.goal; via = up; opt = up;
+    }
+    var goal = gid ? (GOAL_NAMES[gid] || gid.replace(/^g_/, "")) : null;
+    rows.push(["Toward", goal ? goal + (via ? " (through \u201c" + via.label + "\u201d)" : "") : "No goal set on this one yet"]);
+    if (HORIZONS[t.horizon]) { rows.push(["When", HORIZONS[t.horizon]]); }
+    var sig = [];
+    Object.keys(card.signal || {}).forEach(function (k) { var v = card.signal[k]; if (SIGNAL_LINES[k] && v) { sig.push(SIGNAL_LINES[k][v > 0 ? 0 : 1]); } });
+    if (sig.length) { rows.push(["Effect", sig.join(" ")]); }
+    if (card.duration_min) { rows.push(["Takes", "about " + card.duration_min + " min"]); }
+    var taste = learnedFor(x.c).taste || {}, slice = x.slice;
+    var lensShift = ((taste.lens || {})[slice] || {})[card.option] || 0;
+    var chips = Object.keys(x.states || {}).map(function (k) { return lensText(k, x.c); });
+    if (Math.abs(lensShift) >= 0.1 && chips.length) {
+      rows.push(["Lenses", (lensShift < 0 ? "Moved up" : "Moved down") + " for " + chips.join(" \u00b7 ") + ", from what you have chosen in states like these."]);
+    } else if (chips.length) {
+      rows.push(["Lenses", "Not enough history yet for " + chips.join(" \u00b7 ") + " to change where this sits."]);
+    } else { rows.push(["Lenses", "None switched on."]); }
+    var past = (taste.slices && taste.slices[slice] && taste.slices[slice][card.option]) != null ? taste.slices[slice][card.option] : (taste.any || {})[card.option];
+    if (past && Math.abs(past) >= 0.1) { rows.push(["Your picks", past < 0 ? "You have chosen this at this time of day, so it sits higher." : "You have turned this down or passed it over at this time of day, so it sits lower."]); }
+    return "<h2>\u201c" + esc(card.text) + "\u201d</h2>" + rows.map(function (r) {
+      return '<div class="why-row"><b>' + esc(r[0]) + "</b><span>" + esc(r[1]) + "</span></div>";
+    }).join("");
+  }
+
   function sheetHtml(x) {
     if (!ui.sheet) { return ""; }
     var body;
@@ -482,6 +527,8 @@
       body = "<h2>\u201c" + esc(ui.add.text) + "\u201d</h2>" +
         '<p class="ask">Doing something else? Add it. This card stays as it was.</p><textarea id="note" maxlength="1000" placeholder="What are you doing?">' + esc(ui.draft) + '</textarea>' +
         '<div class="actions"><button class="pill" data-act="addsend">Add and start</button><span class="count" id="count">' + ui.draft.length + " / 1000</span></div>";
+    } else if (ui.sheet === "why" && ui.why) {
+      body = whyHtml(x, ui.why);
     } else if (ui.sheet === "palette") {
       body = "<h2>Colors</h2>" + PALETTES.map(function (q) {
         return '<button type="button" class="row-btn" data-act="palette" data-id="' + q.id + '" aria-pressed="' + (q.id === palette ? "true" : "false") + '">' +
@@ -997,6 +1044,7 @@
     if (!el || el.disabled) { return; }
     var act = el.getAttribute("data-act");
     if (act === "pick") { pick(el.getAttribute("data-id"), "tap"); return; }
+    if (act === "why") { if (ui.sheet || ui.hold || ui.exiting) { return; } ui.why = el.getAttribute("data-id"); ui.sheet = "why"; log.act("why_open", { card: ui.why }, Date.now()); render(); return; }
     if (act === "nav") { goTo(el.getAttribute("data-to")); return; }
     if (act === "reveal") { reveal("tap"); return; }
     if (act === "rejectmore") { if (ui.reject) { ui.reject.step = "more"; render(); } return; }
@@ -1013,7 +1061,7 @@
     if (act === "closesheet") {
       if (ui.sheet === "now") { log.act("now_cancel", {}, Date.now()); ui.now = false; }
       if (ui.sheet === "add" && ui.add) { log.act("add_cancel", { card: ui.add.id, option: ui.add.option }, Date.now()); }
-      ui.sheet = null; ui.noteSent = false; ui.reject = null; ui.add = null;
+      ui.sheet = null; ui.noteSent = false; ui.reject = null; ui.add = null; ui.why = null;
     }
     else if (act === "notesheet") { ui.sheet = "note"; ui.noteSent = false; ui.menu = false; ui.screen = "today"; }
     else if (act === "palettesheet") { ui.sheet = "palette"; ui.menu = false; ui.screen = "today"; }
