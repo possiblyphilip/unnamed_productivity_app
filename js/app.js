@@ -936,7 +936,15 @@
   function bgEnd() { clearTimeout(bgTimer); bgDown = null; if (swallowClick) { setTimeout(function () { swallowClick = false; }, 60); } }
   app.addEventListener("pointerup", bgEnd);
   app.addEventListener("pointercancel", bgEnd);
-  app.addEventListener("contextmenu", function (e) { if (cardEl(e) || offCard(e)) { e.preventDefault(); } });
+  // Phones fire contextmenu at about the same moment as the press timer, and some cancel the pointer when it does,
+  // which can clear the timer first. So the context menu counts as a long press too.
+  app.addEventListener("contextmenu", function (e) {
+    var el = cardEl(e);
+    if (el || offCard(e)) { e.preventDefault(); }
+    if (ui.sheet || ui.hold || ui.exiting) { return; }
+    if (el) { clearTimeout(pressTimer); drag = null; if (startAdd(el.getAttribute("data-id"))) { swallowClick = true; setTimeout(function () { swallowClick = false; }, 400); } }
+    else if (offCard(e)) { clearTimeout(bgTimer); bgDown = null; if (startNow()) { swallowClick = true; setTimeout(function () { swallowClick = false; }, 400); } }
+  });
   var touchY = null;
   app.addEventListener("touchstart", function (e) { touchY = e.touches.length === 1 && e.target.closest(".mid") ? e.touches[0].clientY : null; }, { passive: true });
   app.addEventListener("touchend", function (e) {
