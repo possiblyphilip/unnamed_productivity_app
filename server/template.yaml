@@ -11,6 +11,10 @@ Parameters:
     Type: String
     Description: Where the callback sends the browser back to.
     Default: https://possiblyphilip.github.io/unnamed_productivity_app/
+  GeminiModel:
+    Type: String
+    Description: Gemini model id for /v1/next. Check ai.google.dev/gemini-api/docs/models; names change.
+    Default: gemini-3.5-flash-lite
   MaxConcurrency:
     Type: Number
     Description: Reserved concurrency cap (0 = no cap). New accounts often cannot reserve any; leave 0 if the deploy complains.
@@ -66,10 +70,11 @@ Resources:
       Runtime: nodejs22.x
       Architectures: [arm64]
       MemorySize: 256
-      Timeout: 15
+      Timeout: 30
       ReservedConcurrentExecutions: !If [CapConcurrency, !Ref MaxConcurrency, !Ref "AWS::NoValue"]
       Environment:
         Variables:
+          GEMINI_MODEL: !Ref GeminiModel
           TABLE: !Ref Table
           KMS_KEY: !GetAtt Key.Arn
           APP_URL: !Ref AppUrl
@@ -84,7 +89,9 @@ Resources:
               Resource: !GetAtt Key.Arn
             - Effect: Allow
               Action: ssm:GetParameters
-              Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/uc/google-*"
+              Resource:
+                - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/uc/google-*"
+                - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/uc/gemini-*"
       FunctionUrlConfig:
         AuthType: NONE
         Cors:

@@ -48,6 +48,68 @@
   var lenses = Object.assign({ sleep: { enabled: true }, moon: { enabled: true }, cycle: { enabled: true }, zodiac: { enabled: true }, sign: { enabled: false } }, load("cc.lenses", {}));
   var profile = Object.assign({ birth: "", cals: {} }, load("cc.profile", {}));
   var notes = load("cc.notes", []);
+
+  // ---- model-written screens (SERVER.md, "Model-written screens") ----
+  // With an account, the server's model writes each screen, and a child screen for every card on it, so a pick from
+  // the first screen is instant. A pick from a child screen, a turn-down, or a screen whose time has passed asks
+  // the server again. If it cannot be reached there is a retry button; the built-in planner is used only when
+  // the person switches this off in the menu.
+  var M = { bundle: null, loading: false, error: "", seq: 0 };
+  (function () { var s = load("cc.mbundle", null); if (s && s.day === todayIso() && s.b && s.b.nodes) { M.bundle = s.b; } })();
+  function modelOn() { return Sync.enabled() && load("cc.model", true) !== false; }
+  function modelOption(card) { return card.option && !/^(gen|added):/.test(card.option) ? card.option : null; }
+  function recordModel(ev, m) {
+    S.model = S.model || { events: [] };
+    ev.m = m;
+    S.model.events.push(ev);
+    S.model.events = S.model.events.slice(-40);
+  }
+  // Labels shown, picked and turned down over the last five days, so the model does not repeat itself.
+  function noteRecent(kind, label) {
+    var r = load("cc.mrecent", {}), d = todayIso();
+    var e = r[d] = r[d] || { shown: [], picked: [], declined: [] };
+    if (e[kind].indexOf(label) === -1) { e[kind].push(label); }
+    e[kind] = e[kind].slice(-60);
+    Object.keys(r).sort().slice(0, -5).forEach(function (k) { delete r[k]; });
+    save("cc.mrecent", r);
+  }
+  function modelRecent() {
+    var r = load("cc.mrecent", {}), out = { shown: [], picked: [], declined: [] };
+    Object.keys(r).sort().forEach(function (d) {
+      ["shown", "picked", "declined"].forEach(function (k) { (r[d][k] || []).forEach(function (l) { if (out[k].indexOf(l) === -1) { out[k].push(l); } }); });
+    });
+    return out;
+  }
+  // The time the next screen is for: now, or when what was just picked ends.
+  function modelNow(m) { return S.activity && S.activity.until > m ? S.activity.until : m; }
+  function modelBody(m) {
+    var c = ctxNow(), st = lensStates(c);
+    return {
+      day: c.day, now: Model.hhmm(m), energy: test.energy, day_mode: S.dayMode ? S.dayMode.label : undefined,
+      context: { sunrise: c.sunrise, sunset: c.sunset, moon: { phase: c.moon.name, sign: c.moon.sign }, weather: c.weather, calendar: c.calendar },
+      lenses: Object.keys(st).map(function (id) { return { name: id, state: lensText(id, c) }; }),
+      today: ((S.model && S.model.events) || []).map(function (e) { var o = { t: Model.hhmm(e.m) }; if (e.picked) { o.picked = e.picked; } if (e.declined) { o.declined = e.declined; } return o; }),
+      recent: modelRecent(),
+      notes: Sync.notesPending()
+    };
+  }
+  function fetchNext(m) {
+    if (M.loading) { return; }
+    M.loading = true; M.error = "";
+    var seq = ++M.seq;
+    Sync.nextScreen(modelBody(m)).then(function (b) {
+      if (seq !== M.seq) { return; }
+      M.bundle = b; M.loading = false; M.error = "";
+      S.cursor = { node: b.root, setAt: nowMin() };
+      b.nodes[b.root].cards.forEach(function (id) { noteRecent("shown", b.cards[id].label); });
+      saveAll(); ui.enterOnce = true; render();
+    }, function (e) {
+      if (seq !== M.seq) { return; }
+      M.loading = false; M.error = e && e.status === 502 ? "model" : "network";
+      render();
+    });
+  }
+
   // Options the person added (long press on a card, or "what I am doing now"), with every time each was used.
   // They go to the planner as cards. The server keeps the same list so it survives a change of phone.
   var added = load("cc.added", {});
@@ -246,11 +308,21 @@
     var c = ctxNow();
     if (S.day !== todayKey()) { S = { day: todayKey() }; }
     if (S.cursor && S.cursor.setAt > m) { S = { day: S.day, dayMode: S.dayMode }; }
-    sess = planFor(c, test.sleep);
-    bundle = sess.bundle;
-    var cursor = S.cursor || { node: bundle.root, setAt: 0 };
-    if (cursor.node && !bundle.nodes[cursor.node]) { sess.restore(cursor.node); }
-    var view = Model.advance(bundle, cursor, m, sess.ensure);
+    var cursor, view;
+    if (modelOn()) {
+      sess = null;
+      bundle = M.bundle || { root: null, nodes: {}, cards: {} };
+      cursor = S.cursor || { node: bundle.root, setAt: 0 };
+      view = Model.advance(bundle, cursor, m);
+      // No screen, or its time has passed: ask for one.
+      if (!view.node && !M.loading && !M.error && ui.screen === "today") { fetchNext(modelNow(m)); }
+    } else {
+      sess = planFor(c, test.sleep);
+      bundle = sess.bundle;
+      cursor = S.cursor || { node: bundle.root, setAt: 0 };
+      if (cursor.node && !bundle.nodes[cursor.node]) { sess.restore(cursor.node); }
+      view = Model.advance(bundle, cursor, m, sess.ensure);
+    }
     return { m: m, c: c, cursor: cursor, view: view, live: Model.liveFor(c, m), states: lensStates(c), slice: Learner.sliceOf(dowNow(), m) };
   }
 
@@ -375,6 +447,12 @@
   function midHtml(x, cards) {
     var v = x.view;
     if (S.dayMode) { return '<div class="card still">Nothing needed today.</div><div><button class="pill" data-act="enddaymode">End day mode</button></div>'; }
+    if (!v.node && modelOn()) {
+      if (M.error) {
+        return '<div class="card still">' + (M.error === "model" ? "The model could not write a screen." : "Could not reach the server.") + '</div><div><button type="button" class="pill" data-act="retrynext">Try again</button></div>';
+      }
+      return '<div class="card still">Writing the next screen.</div>';
+    }
     if (!v.node) { return '<div class="card still">Nothing needed.</div>'; }
     if (ui.exiting) {
       var ex = ui.exiting;
@@ -474,6 +552,16 @@
     var card = cardsFor(x).filter(function (c) { return c.id === id; })[0];
     if (!card) { return "<h2>Why this</h2><p class=\"ask\">That card has moved on.</p>"; }
     var t = card.tags || {}, rows = [];
+    // A model-written card carries its own reason and the lens that shaped it.
+    if (modelOn() && M.bundle) {
+      rows.push(["Why", card.why || "No reason given."]);
+      if (card.lens_note) { rows.push(["Lens", card.lens_note]); }
+      if (card.duration_min) { rows.push(["Takes", "about " + card.duration_min + " min"]); }
+      rows.push(["From", t.novel ? "A new idea" : "Your option bank"]);
+      return "<h2>“" + esc(card.text) + "”</h2>" + rows.map(function (r) {
+        return '<div class="why-row"><b>' + esc(r[0]) + "</b><span>" + esc(r[1]) + "</span></div>";
+      }).join("");
+    }
     // Most options inherit their goal from the category they sit under.
     var gid = t.goal, opt = Planner.OPTIONS.filter(function (o) { return o.id === card.option; })[0], hops = 0, via = null;
     while (!gid && opt && opt.under && hops++ < 6) {
@@ -503,15 +591,24 @@
     }).join("");
   }
 
+  var ABOUT_MAX = 150000; // the most the model is given; the server uses the same limit
   function sheetHtml(x) {
     if (!ui.sheet) { return ""; }
     var body;
     if (ui.sheet === "note") {
       body = "<h2>Tell it something</h2>" +
         (ui.noteSent
-          ? '<p style="margin:0">Got it.</p><p class="note-line" style="color:var(--hatch)">Test build: saved on this device only. No planner is connected yet.</p>'
+          ? '<p style="margin:0">Got it.</p>' + (Sync.enabled() ? "" : '<p class="note-line" style="color:var(--hatch)">Test build: saved on this device only. No planner is connected yet.</p>')
           : '<textarea id="note" maxlength="1000" placeholder="What is off, or what you are about to do instead.">' + esc(ui.draft) + '</textarea>' +
             '<div class="actions"><button class="pill" data-act="sendnote">Send</button><span class="count" id="count">' + ui.draft.length + " / 1000</span></div>");
+    } else if (ui.sheet === "about") {
+      var ab = ui.about || {}, info = ab.info;
+      body = "<h2>About me</h2>" +
+        '<p class="ask">Paste the conversation where you told an AI about your life and routines, or choose a text file. It is kept in your account and read with every screen. Saving replaces what is stored. Longer text costs more per screen.</p>' +
+        '<p class="detail">' + (info ? (info.stored ? "Stored: " + info.chars.toLocaleString() + " characters, saved " + new Date(info.updated).toLocaleDateString() + "." : "Nothing stored yet.") : "Checking what is stored.") + "</p>" +
+        '<textarea id="aboutdoc" placeholder="Paste here">' + esc(ui.draft) + "</textarea>" +
+        '<div class="actions"><button class="pill" data-act="aboutsave"' + (ab.busy ? " disabled" : "") + '>' + (ab.busy ? "Saving" : "Save") + '</button><button type="button" class="quiet" data-act="aboutfile">Choose a file</button><span class="count" id="aboutcount">' + ui.draft.length.toLocaleString() + " / " + ABOUT_MAX.toLocaleString() + "</span></div>" +
+        (ab.msg ? '<p class="note-line">' + esc(ab.msg) + "</p>" : "");
     } else if (ui.sheet === "reject" && ui.reject) {
       body = "<h2>\u201c" + esc(ui.reject.text) + "\u201d</h2>" +
         (ui.reject.step === "more"
@@ -578,7 +675,9 @@
       '<p class="horizon">Unconscious</p>' + item("today", "Today") + item("stats", "Stats") + item("integrations", "Integrations") + item("install", "Install help") +
       '<button type="button" class="item" data-act="palettesheet">Colors</button>' +
       '<button type="button" class="item" data-act="notesheet">Tell it something</button>' +
+      (Sync.enabled() ? '<button type="button" class="item" data-act="aboutsheet">About me</button>' : "") +
       '<button type="button" class="item" data-act="daysheet">Off-plan today</button>' +
+      (Sync.enabled() ? '<button type="button" class="item" data-act="modeltoggle">Model-written screens: ' + (modelOn() ? "on" : "off") + "</button>" : "") +
       '<button type="button" class="item" data-act="exportlog">Export my log</button>' +
       '<button type="button" class="item" data-act="bankpick">Load my option bank</button>' +
       (load("cc.mybank", null) && !Sync.enabled() ? '<button type="button" class="item" data-act="removebank">Remove my option bank</button>' : "") +
@@ -757,12 +856,12 @@
     ui.enterOnce = false;
     ui.titleNew = false;
     syncLog();
-    if (bundle && precomputed !== sess && ui.screen === "today") { precomputed = sess; setTimeout(precompute, 30); }
+    if (bundle && sess && precomputed !== sess && ui.screen === "today") { precomputed = sess; setTimeout(precompute, 30); }
   }
   var current = null;
 
   // ---- actions ----
-  function saveAll() { save("cc.state", S); save("cc.offers", offers); save("cc.lenses", lenses); save("cc.profile", profile); save("cc.notes", notes); save("cc.test", test); flushLog(); save("cc.you", { sleep: test.sleep, cycleDay: test.cycleDay, energy: test.energy, sleepDay: test.sleepDay }); }
+  function saveAll() { save("cc.mbundle", M.bundle ? { day: todayIso(), b: M.bundle } : null); save("cc.state", S); save("cc.offers", offers); save("cc.lenses", lenses); save("cc.profile", profile); save("cc.notes", notes); save("cc.test", test); flushLog(); save("cc.you", { sleep: test.sleep, cycleDay: test.cycleDay, energy: test.energy, sleepDay: test.sleepDay }); }
 
   // A clean run for testing: back to the first stop of the morning, nothing picked, no day mode, no sheet open.
   // Picks made today during testing are dropped so they do not feed the learner; made-up history and
@@ -811,8 +910,17 @@
       S.activity = { option: added ? addedId : card.option, label: added || card.label || card.text, steps: card.steps || null, at: x.m, until: x.m + (card.duration_min || 0) };
       if (test.auto) { S.advance = 30; }
     }
-    S.cursor = { node: child || x.view.id, setAt: x.m };
-    
+    if (modelOn()) {
+      if (!card.opens) {
+        var plabel = added || card.label || card.text;
+        recordModel({ picked: { label: plabel, option: added ? null : modelOption(card) } }, x.m);
+        noteRecent("picked", plabel);
+      }
+      // A first-screen pick has its next screen already. Anything else asks the server again.
+      if (!child || added) { M.bundle = null; S.cursor = null; }
+      else { S.cursor = { node: child, setAt: x.m }; }
+    } else { S.cursor = { node: child || x.view.id, setAt: x.m }; }
+
     saveAll();
     var box = document.querySelector(".mid .stack");
     ui.boxHeight = box ? box.offsetHeight : 0;
@@ -911,8 +1019,17 @@
       shown: cards.map(function (c) { return { o: c.option, a: isActive(c) }; }),
       picked: null, rejected: card.option, reason: reason, source: test.minutes !== null ? "test" : "live"
     });
-    if (text) { notes.push({ t: Date.now(), text: text, about: card.option }); }
-    S.cursor = { node: sess.reject(x.view.id, card.option), setAt: x.m };
+    if (text) {
+      var rn = { t: Date.now(), text: text, about: card.option };
+      notes.push(rn);
+      Sync.noteSend({ t: rn.t, text: text, kind: "reason", about: card.option });
+    }
+    if (modelOn()) {
+      var dlabel = card.label || card.text;
+      recordModel({ declined: [{ label: dlabel, option: modelOption(card), reason: text ? text.slice(0, 80) : null }] }, x.m);
+      noteRecent("declined", dlabel);
+      M.bundle = null; S.cursor = null;
+    } else { S.cursor = { node: sess.reject(x.view.id, card.option), setAt: x.m }; }
     ui.sheet = null; ui.reject = null; ui.noteSent = false; ui.draft = "";
     var gbox = document.querySelector(".mid .stack");
     ui.boxHeight = gbox ? gbox.offsetHeight : 0;
@@ -1058,14 +1175,38 @@
       return;
     }
     if (act === "nowsend") { var doing = ui.draft.trim(); if (doing) { doNow(doing); } return; }
+    if (act === "aboutsheet") {
+      ui.sheet = "about"; ui.menu = false; ui.screen = "today"; ui.draft = ""; ui.about = { info: null, msg: "", busy: false };
+      Sync.intakeGet().then(function (info) { if (ui.about) { ui.about.info = info; } }, function () { if (ui.about) { ui.about.info = { stored: false }; ui.about.msg = "Could not reach the server."; } }).then(render);
+      render();
+      return;
+    }
+    if (act === "aboutfile") { var ap = document.getElementById("aboutpick"); if (ap) { ap.value = ""; ap.click(); } return; }
+    if (act === "aboutsave") {
+      var doc = ui.draft.trim(), ab2 = ui.about || (ui.about = {});
+      if (ab2.busy) { return; }
+      if (!doc) { ab2.msg = "Paste some text or choose a file first."; render(); return; }
+      if (doc.length > ABOUT_MAX) { ab2.msg = "That is " + doc.length.toLocaleString() + " characters. The limit is " + ABOUT_MAX.toLocaleString() + "."; render(); return; }
+      if (ab2.info && ab2.info.stored && !window.confirm("Replace the " + ab2.info.chars.toLocaleString() + " characters already stored?")) { return; }
+      ab2.busy = true; ab2.msg = ""; render();
+      Sync.intakePut(doc).then(function (r) {
+        ab2.busy = false; ab2.info = { stored: true, chars: r.chars, updated: Date.now() }; ab2.msg = "Saved."; ui.draft = ""; render();
+      }, function (e) {
+        ab2.busy = false; ab2.msg = e && e.status === 413 ? "That is too large for the server." : "Could not save. Check the connection and try again."; render();
+      });
+      return;
+    }
     if (act === "closesheet") {
       if (ui.sheet === "now") { log.act("now_cancel", {}, Date.now()); ui.now = false; }
       if (ui.sheet === "add" && ui.add) { log.act("add_cancel", { card: ui.add.id, option: ui.add.option }, Date.now()); }
+      if (ui.sheet === "about") { ui.draft = ""; ui.about = null; }
       ui.sheet = null; ui.noteSent = false; ui.reject = null; ui.add = null; ui.why = null;
     }
     else if (act === "notesheet") { ui.sheet = "note"; ui.noteSent = false; ui.menu = false; ui.screen = "today"; }
     else if (act === "palettesheet") { ui.sheet = "palette"; ui.menu = false; ui.screen = "today"; }
     else if (act === "palette") { palette = paletteById(el.getAttribute("data-id")).id; save("cc.palette", palette); applyPalette(); }
+    else if (act === "retrynext") { M.error = ""; }
+    else if (act === "modeltoggle") { save("cc.model", !modelOn()); S.cursor = null; M.error = ""; M.seq += 1; M.loading = false; ui.menu = false; ui.screen = "today"; saveAll(); }
     else if (act === "daysheet") { ui.sheet = "day"; ui.menu = false; ui.screen = "today"; }
     else if (act === "daymode") {
       var mode = el.getAttribute("data-mode");
@@ -1076,7 +1217,11 @@
     else if (act === "sendnote") {
       var text = ui.draft.trim();
       if (!text) { return; }
-      notes.push({ t: Date.now(), text: text });
+      var nt = Date.now();
+      notes.push({ t: nt, text: text });
+      Sync.noteSend({ t: nt, text: text, kind: "note", about: null });
+      // The next screen is written with the note in front of the model, so it takes effect straight away.
+      if (modelOn()) { M.bundle = null; S.cursor = null; }
       ui.draft = ""; ui.noteSent = true;
     }
     else if (act === "stats") { ui.screen = "stats"; ui.statsFocus = el.getAttribute("data-focus"); }
@@ -1128,6 +1273,10 @@
       ui.draft = t.value;
       var c = document.getElementById("count");
       if (c) { c.textContent = ui.draft.length + " / 1000"; }
+    } else if (t.id === "aboutdoc") {
+      ui.draft = t.value;
+      var ac = document.getElementById("aboutcount");
+      if (ac) { ac.textContent = ui.draft.length.toLocaleString() + " / " + ABOUT_MAX.toLocaleString(); }
     } else if (t.getAttribute("data-out")) {
       var out = document.getElementById(t.getAttribute("data-out"));
       var v = Number(t.value);
@@ -1157,6 +1306,20 @@
     });
   }
 
+  // A text file chosen for "About me" goes into the box for the person to look at; Save sends it.
+  var aboutInput = document.getElementById("aboutpick");
+  if (aboutInput) {
+    aboutInput.addEventListener("change", function () {
+      var f = aboutInput.files && aboutInput.files[0];
+      if (!f || ui.sheet !== "about") { return; }
+      f.text().then(function (txt) {
+        ui.draft = txt;
+        if (ui.about) { ui.about.msg = txt.length > ABOUT_MAX ? "That file is " + txt.length.toLocaleString() + " characters. The limit is " + ABOUT_MAX.toLocaleString() + "; shorten it first." : ""; }
+        render();
+      }, function () { if (ui.about) { ui.about.msg = "Could not read that file."; } render(); });
+    });
+  }
+
   app.addEventListener("change", function (e) {
     var t = e.target;
     var key = t.getAttribute("data-test");
@@ -1178,13 +1341,13 @@
   });
 
   // ---- start ----
-  Sync.addedFlush(); applyAdded(); mergeServerAdded();
+  Sync.addedFlush(); Sync.notesFlush(); applyAdded(); mergeServerAdded();
   if (Sync.takeSetupLink()) { test.live = true; }
   var calResult = Sync.takeCalendarResult();
   if (calResult === "connected") { test.live = true; } else if (calResult) { ui.calMsg = "Calendar connection stopped."; }
   document.addEventListener("visibilitychange", function () {
     if (document.visibilityState === "hidden") { save("cc.log", log.all()); Sync.uploadLog(log.all(), true); }
-    else if (Sync.enabled()) { loadCal(); Sync.addedFlush(); mergeServerAdded(); refreshBank(); }
+    else if (Sync.enabled()) { loadCal(); Sync.addedFlush(); Sync.notesFlush(); mergeServerAdded(); refreshBank(); }
   });
   var tokenMsg = Ctx.calendar.takeRedirectToken();
   if (tokenMsg === "") { test.live = true; } else if (tokenMsg) { ui.calMsg = tokenMsg; }

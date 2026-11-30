@@ -5,6 +5,8 @@ const MAX_BODY = 1024 * 1024;       // Function URL allows 6 MB; nothing here ne
 const MAX_IMPRESSIONS = 200;        // per POST /log
 const MAX_IMPRESSION_BYTES = 100 * 1024; // DynamoDB items cap at 400 KB
 
+const MAX_INTAKE_BYTES = 300 * 1024; // one DynamoDB item; the prompt itself takes at most 150,000 characters
+const NOTE_DAYS = 14;
 const MAX_BANK_BYTES = 350 * 1024;  // items cap at 400 KB; past this the bank moves to S3
 const BANKS_KEPT = 10;              // older versions are pruned
 
@@ -64,6 +66,13 @@ const redirect = (url) => ({ statusCode: 302, headers: { location: url, "cache-c
 function makeHandler(deps) {
   const store = deps.store, G = require("./google");
   const now = deps.now || Date.now, fetchFn = deps.fetchFn || fetch;
+  const nextFn = deps.llm ? require("./next").makeNext({ llm: deps.llm, log: deps.log }) : null;
+  // Notes from the last two weeks, oldest first. The model judges which still apply.
+  async function recentNotes(pk) {
+    const cutoff = now() - NOTE_DAYS * 24 * 3600 * 1000;
+    return (await store.query(pk, "NOTE#")).filter((n) => n.t >= cutoff).sort((a, b) => a.t - b.t).slice(-200)
+      .map((n) => ({ t: n.t, text: n.text, kind: n.kind, about: n.about || null }));
+  }
   const callbackUri = (event) => "https://" + event.requestContext.domainName + "/auth/google/callback";
 
   const routes = {
@@ -202,6 +211,47 @@ function makeHandler(deps) {
     "GET /v1/added": async (user) => {
       const rows = await store.query("USER#" + user, "ADDED#");
       return json(200, { items: rows.map((r) => ({ id: r.id, text: r.text, from: r.from, uses: r.uses.length, times: r.uses, last: r.last })) });
+    },
+    // The next screen, written by a model and checked by screen.js before anything reaches the phone.
+    "POST /v1/next": async (user, body) => {
+      if (!nextFn) { return json(503, { error: "model not configured" }); }
+      const pk = "USER#" + user;
+      const p = await store.get(pk, "PROFILE");
+      if (!p) { return json(404, { error: "no such user" }); }
+      const row = p.bank_version ? await store.get(pk, bankSk(p.bank_version)) : null;
+      const intake = await store.get(pk, "INTAKE");
+      const notes = await recentNotes(pk);
+      const r = await nextFn({ bank: row ? row.bank : null, body, intake: intake ? intake.text : "", notes, tz: p.tz || "America/Los_Angeles" });
+      return json(r.status, r.body);
+    },
+    // The interview transcript, kept as text so the model can read the person's own words (SERVER.md, "Model-written
+    // screens"). Replaced as a whole. Only its size and date are ever read back.
+    "PUT /v1/intake": async (user, body) => {
+      const text = body && body.text;
+      if (typeof text !== "string" || !text.trim()) { return json(400, { error: "text must be a non-empty string" }); }
+      if (Buffer.byteLength(text) > MAX_INTAKE_BYTES) { return json(413, { error: "transcript is too large" }); }
+      await store.put({ pk: "USER#" + user, sk: "INTAKE", text, chars: text.length, updated: now() });
+      return json(200, { stored: true, chars: text.length });
+    },
+    "GET /v1/intake": async (user) => {
+      const row = await store.get("USER#" + user, "INTAKE");
+      return json(200, row ? { stored: true, chars: row.chars, updated: row.updated } : { stored: false });
+    },
+    // "Tell it something" notes, and the reason typed when a card is turned down. Queued on the phone and sent in
+    // batches; the same note sent twice is stored once.
+    "POST /v1/notes": async (user, body) => {
+      const list = body && body.notes;
+      if (!Array.isArray(list) || list.length > 50) { return json(400, { error: "notes must be an array of at most 50" }); }
+      const clean = require("./screen").cleanNotes(list, 50);
+      if (clean.length !== list.length) { return json(400, { error: "each note needs numeric t and non-empty text of at most 1000 characters" }); }
+      for (const n of clean) {
+        await store.put({ pk: "USER#" + user, sk: "NOTE#" + pad(n.t) + "#" + n.kind, t: n.t, text: n.text, kind: n.kind, about: n.about });
+      }
+      if (clean.length && store.bumpVersion) { await store.bumpVersion("USER#" + user); }
+      return json(200, { stored: clean.length });
+    },
+    "GET /v1/notes": async (user) => {
+      return json(200, { notes: await recentNotes("USER#" + user) });
     },
     "POST /v1/log": async (user, body) => {
       const list = body && body.impressions;

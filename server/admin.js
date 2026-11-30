@@ -32,5 +32,12 @@ async function device(user) {
     console.log("setup link:", link(await device(arg)));
   } else if (cmd === "revoke" && arg) {
     await store.del("DEVICE#" + hash(arg), "DEVICE"); console.log("revoked");
-  } else { console.error("usage: add-user <name> | add-device <user id> | revoke <token>"); process.exit(2); }
+  } else if (cmd === "set-intake" && arg && process.argv[4]) {
+    // Stores an interview transcript as text for the model to read. Replaces any earlier one. Prints only the size.
+    const text = require("fs").readFileSync(process.argv[4], "utf8");
+    if (!text.trim() || Buffer.byteLength(text) > 300 * 1024) { throw new Error("transcript is empty or over 300 KB"); }
+    if (!(await store.get("USER#" + arg, "PROFILE"))) { throw new Error("no such user id"); }
+    await store.put({ pk: "USER#" + arg, sk: "INTAKE", text, chars: text.length, updated: Date.now() });
+    console.log("stored", text.length, "characters");
+  } else { console.error("usage: add-user <name> | add-device <user id> | revoke <token> | set-intake <user id> <file>"); process.exit(2); }
 })().catch((e) => { console.error(e.message); process.exit(1); });

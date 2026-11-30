@@ -102,6 +102,45 @@
     return addedFlush();
   }
 
+  // ---- notes ----
+  // "Tell it something" and the reasons typed when a card is turned down. Queued on the device until the server
+  // has them (the same note sent twice is stored once), so the model reads them on the next screen it writes.
+  var NQ = "cc.notesq";
+  var notesBusy = false;
+  function notesFlush(keepalive) {
+    var q = load(NQ, []);
+    if (!enabled() || !q.length || notesBusy) { return Promise.resolve(0); }
+    notesBusy = true;
+    var batch = q.slice(0, 50);
+    return call("POST", "/v1/notes", { notes: batch }, keepalive).then(function () {
+      var rest = load(NQ, []).filter(function (a) { return !batch.some(function (b) { return b.t === a.t && b.kind === a.kind; }); });
+      save(NQ, rest); notesBusy = false; return batch.length;
+    }, function () { notesBusy = false; return 0; });
+  }
+  // item: { t, text, kind: "note" | "reason", about }
+  function noteSend(item) {
+    var q = load(NQ, []); q.push(item); save(NQ, q.slice(-200));
+    return notesFlush();
+  }
+  // Notes still waiting to go up. They are also sent with the next screen request, so none is missed.
+  function notesPending() { return load(NQ, []); }
+
+  // ---- about me ----
+  // The interview transcript (or any text the person wrote about themselves). One document, replaced as a whole.
+  // The server only ever reads back its size and date.
+  function intakeGet() { return call("GET", "/v1/intake"); }
+  function intakePut(text) { return call("PUT", "/v1/intake", { text: text }); }
+
+  // ---- model-written screens ----
+  // POST /v1/next returns a bundle the app walks like any other. Rejects with an error carrying `status`
+  // (502 when the model could not write a usable screen), or after 35 seconds.
+  function nextScreen(body) {
+    return Promise.race([
+      call("POST", "/v1/next", body),
+      new Promise(function (resolve, reject) { setTimeout(function () { var e = new Error("timeout"); e.status = 0; reject(e); }, 35000); })
+    ]);
+  }
+
   // ---- calendar ----
   function loadCalendar() {
     return call("GET", "/v1/calendar").then(function (r) { setStatus(r.status); cal.last = r.last_sync; return r; });
@@ -141,6 +180,7 @@
   root.Sync = {
     enabled: enabled, takeSetupLink: takeSetupLink, takeCalendarResult: takeCalendarResult,
     uploadLog: uploadLog, uploadSoon: uploadSoon, addedSend: addedSend, addedFlush: addedFlush, addedList: addedList,
+    noteSend: noteSend, notesFlush: notesFlush, notesPending: notesPending, nextScreen: nextScreen, intakeGet: intakeGet, intakePut: intakePut,
     calendar: { load: loadCalendar, connect: connectCalendar, disconnect: disconnectCalendar, status: function () { return cal.status; } },
     profileVersion: profileVersion,
     bankGet: bankGet, bankPut: bankPut, bankSaved: bankSaved, bankPending: bankPending, bankVersion: bankVersion, bankServerVersion: bankServerVersion

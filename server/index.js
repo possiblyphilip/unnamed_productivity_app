@@ -20,7 +20,20 @@ async function secrets() {
   }
   return cached;
 }
-const deps = { store, kms, secrets, fetchFn: fetch, now: Date.now, appUrl: process.env.APP_URL };
+// The Gemini key lives in SSM (SecureString) and is read once per warm instance. GEMINI_API_KEY is for local runs.
+let geminiGen;
+async function llm(args) {
+  if (!geminiGen) {
+    let apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      const r = await ssm.send(new GetParametersCommand({ Names: ["/uc/gemini-api-key"], WithDecryption: true }));
+      apiKey = r.Parameters[0] && r.Parameters[0].Value;
+    }
+    geminiGen = require("./gemini").makeGemini({ apiKey, model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite", fetchFn: fetch });
+  }
+  return geminiGen(args);
+}
+const deps = { store, kms, secrets, llm, fetchFn: fetch, now: Date.now, appUrl: process.env.APP_URL };
 const http = makeHandler(deps);
 
 exports.handler = async (event) => {

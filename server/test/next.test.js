@@ -1,0 +1,301 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert");
+const S = require("../screen");
+const { makeNext } = require("../next");
+const { makeGemini } = require("../gemini");
+const { makeHandler, hash } = require("../app");
+const Model = require("../../js/model");
+
+const bank = {
+  options: [
+    { id: "walk", text: "Walk round the block", dur: 20, kind: "routine" },
+    { id: "stretch", text: "Stretch hips and hamstrings", dur: 15, kind: "routine" },
+    { id: "therapy", text: "Therapy session notes", dur: 20, kind: "routine" },
+    { id: "gone", text: "Retired thing", dur: 10, status: "retired" }
+  ],
+  profile: { goals: ["Move most days"] }
+};
+const card = (o) => Object.assign({ text: "Do a thing", label: "Thing", duration_min: 15, kind: "variation", source: "invented", why: "It is a good moment." }, o);
+const screen = (cards, title) => ({ title: title || "Now", cards });
+const body = (o) => Object.assign({ day: "2026-11-13", now: "11:30", context: { calendar: [{ start: "12:30", end: "13:30", title: "Appointment" }] } }, o);
+const llmOf = (...replies) => { const calls = []; const f = async (a) => { calls.push(a); const r = replies[Math.min(calls.length - 1, replies.length - 1)]; if (r instanceof Error) { throw r; } return { text: typeof r === "string" ? r : JSON.stringify(r), usage: { in: 10, out: 10 } }; }; f.calls = calls; return f; };
+const silent = () => {};
+async function run(reply, b, bk) { const llm = llmOf(reply); const r = await makeNext({ llm, log: silent })({ bank: bk === undefined ? bank : bk, body: body(b) }); return { r, llm }; }
+const root = (r) => r.body.nodes[r.body.root];
+const labels = (r, n) => (n || root(r)).cards.map((id) => r.body.cards[id].label);
+
+test("free minutes: before an event, inside one, and with none left", () => {
+  const cal = [{ start: "12:30", end: "13:30" }];
+  assert.deepEqual(S.freeMinutes(690, cal), { free: 60, until: 750, during: false });
+  assert.deepEqual(S.freeMinutes(765, cal), { free: 45, until: 810, during: true });
+  assert.equal(S.freeMinutes(900, cal).until, 24 * 60 - 1);
+});
+
+test("time arithmetic: a card that does not fit is dropped, or swapped for its short version", async () => {
+  // 11:30 with an event at 12:30: 60 free, 10 buffer, so 50 usable.
+  const { r } = await run(screen([
+    card({ label: "Fits", duration_min: 50 }),
+    card({ label: "Too long", duration_min: 51 }),
+    card({ label: "Shortened", duration_min: 90, short_version: { text: "Just ten minutes of it", duration_min: 20 } })
+  ]));
+  assert.equal(r.status, 200);
+  assert.deepEqual(labels(r), ["Fits", "Shortened"]);
+  const short = r.body.cards[root(r).cards[1]];
+  assert.equal(short.duration_min, 20);
+  assert.equal(short.text, "Just ten minutes of it");
+});
+
+test("a child screen is checked at the time the pick will have ended", async () => {
+  // Picking a 40 minute card at 11:30 leaves 20 free at 12:10, so 10 usable.
+  const parent = card({ label: "Long one", duration_min: 40 });
+  parent.next = screen([card({ label: "Later 30", duration_min: 30 }), card({ label: "Later 8", duration_min: 8 })]);
+  const { r } = await run(screen([parent]));
+  const id = root(r).cards[0];
+  const child = r.body.nodes[root(r).children["picked:" + id]];
+  assert.deepEqual(labels(r, child), ["Later 8"]);
+  assert.equal(child.window[0], "12:10");
+});
+
+test("already picked or declined today never comes back; no repeats on a screen", async () => {
+  const { r } = await run(screen([
+    card({ label: "Coffee", duration_min: 10 }),
+    card({ label: "Walk", duration_min: 10, source: "bank:walk" }),
+    card({ label: "Stretch again", duration_min: 10, source: "bank:stretch" }),
+    card({ label: "Stretch again", duration_min: 10, source: "bank:stretch" }),
+    card({ label: "Fresh", duration_min: 10 })
+  ]), { today: [{ t: "09:00", picked: { label: "Coffee" } }, { t: "10:00", declined: [{ label: "Something", option: "walk" }] }] });
+  assert.deepEqual(labels(r), ["Stretch again", "Fresh"]);
+});
+
+test("bank ids must exist and be active", async () => {
+  const { r } = await run(screen([card({ label: "Ghost", source: "bank:nope" }), card({ label: "Retired", source: "bank:gone" }), card({ label: "Real", source: "bank:walk" })]));
+  assert.deepEqual(labels(r), ["Real"]);
+  assert.equal(r.body.cards[root(r).cards[0]].option, "walk");
+});
+
+test("no health claims, except words in the person's own bank text for that option", async () => {
+  const { r } = await run(screen([
+    card({ label: "Hormone reset", text: "Balance your hormones with a walk" }),
+    card({ label: "Quiet", text: "Sit quietly", why: "This treats low mood." }),
+    card({ label: "Lens", text: "Sit quietly", lens_note: "Your cycle needs rest." }),
+    card({ label: "Notes", text: "Go over your therapy session notes", source: "bank:therapy" }),
+    card({ label: "Other", text: "Book a therapy session", source: "bank:walk" })
+  ]));
+  assert.deepEqual(labels(r), ["Notes"]);
+});
+
+test("praise wording is dropped", async () => {
+  const { r } = await run(screen([card({ label: "Nice", text: "Great job, do it" }), card({ label: "Plain", text: "Do it" })]));
+  assert.deepEqual(labels(r), ["Plain"]);
+});
+
+test("output is built from a whitelist: markup stripped, unknown fields and model ids ignored, kind and counts forced", async () => {
+  const cards = [];
+  for (let i = 0; i < 6; i++) { cards.push(card({ label: "C" + i, duration_min: 10, id: "evil", opens: true, onclick: "x()", kind: i === 0 ? "bogus" : "routine" })); }
+  cards[1].text = "<img src=x onerror=alert(1)> Tidy the desk\u0000";
+  const { r } = await run(Object.assign(screen(cards, "<b>Now</b>"), { surprise: 1 }));
+  const rn = root(r);
+  assert.equal(rn.cards.length, 4);
+  assert.equal(rn.show, 4);
+  assert.equal(rn.title, "Now");
+  assert.ok(!/[<>]/.test(JSON.stringify(r.body)));
+  assert.equal(r.body.cards[rn.cards[0]].tags.kind, "variation");
+  assert.equal(r.body.cards[rn.cards[1]].text, "Tidy the desk");
+  const c = r.body.cards[rn.cards[0]];
+  assert.deepEqual(Object.keys(c).sort(), ["duration_known", "duration_min", "id", "label", "lens_note", "opens", "option", "short_version", "signal", "steps", "tags", "text", "why"]);
+  assert.equal(c.opens, false);
+  assert.notEqual(c.id, "evil");
+  assert.ok(!("surprise" in rn));
+});
+
+test("the bundle can be walked by js/model.js", async () => {
+  const a = card({ label: "A", duration_min: 10 });
+  a.next = screen([card({ label: "B", duration_min: 10 })]);
+  const { r } = await run(screen([a]));
+  const nodeId = r.body.root;
+  const cur = Model.advance(r.body, {}, Model.mins("11:30"));
+  assert.equal(cur.id, nodeId);
+  const first = cur.cards[0];
+  const next = Model.advance(r.body, { node: Model.childFor(cur.node, first) }, Model.mins("11:45"));
+  assert.deepEqual(next.cards.map((c) => c.label), ["B"]);
+  // Past the window the app finds no expired child: that is its cue to ask /v1/next again.
+  assert.equal(Model.advance(r.body, {}, Model.mins("13:00")).id, null);
+});
+
+test("an unusable reply is retried once, with the reasons", async () => {
+  const llm = llmOf(screen([card({ label: "Too long", duration_min: 200 })]), screen([card({ label: "Ok", duration_min: 10 })]));
+  const r = await makeNext({ llm, log: silent })({ bank, body: body() });
+  assert.equal(r.status, 200);
+  assert.equal(llm.calls.length, 2);
+  assert.match(llm.calls[1].prompt, /rejected/);
+  assert.match(llm.calls[1].prompt, /does not fit/);
+  assert.deepEqual(labels(r), ["Ok"]);
+});
+
+test("invalid JSON twice gives no_valid_screen, a thrown error gives model_unavailable, and nothing personal is logged", async () => {
+  const logs = [];
+  const log = (o) => logs.push(JSON.stringify(o));
+  let r = await makeNext({ llm: llmOf("not json", "{{"), log })({ bank, body: body({ context: { calendar: [{ start: "12:30", end: "13:30", title: "Private thing" }] } }) });
+  assert.equal(r.status, 502); assert.equal(r.body.error, "no_valid_screen");
+  r = await makeNext({ llm: llmOf(new Error("gemini 429 RESOURCE_EXHAUSTED")), log })({ bank, body: body() });
+  assert.equal(r.status, 502); assert.equal(r.body.error, "model_unavailable");
+  assert.ok(logs.every((l) => !/Private thing|Walk round/.test(l)));
+});
+
+test("the prompt carries the free time, the bank and the day, and not retired options", async () => {
+  const { llm } = await run(screen([card()]));
+  const c = llm.calls[0];
+  assert.match(c.prompt, /"free_minutes_now":60/);
+  assert.match(c.system, /Walk round the block/);
+  assert.ok(!/Retired thing/.test(c.system));
+  assert.ok(c.schema.properties.cards.items.properties.next);
+});
+
+test("bad requests are refused before any model call", async () => {
+  const llm = llmOf(screen([card()]));
+  const next = makeNext({ llm, log: silent });
+  for (const b of [null, { day: "x", now: "11:30" }, { day: "2026-11-13", now: "25:00" }, body({ buffer_min: 500 })]) {
+    assert.equal((await next({ bank, body: b })).status, 400);
+  }
+  assert.equal(llm.calls.length, 0);
+});
+
+test("gemini adapter: key in a header not the URL, schema sent, usage read, errors carry no content", async () => {
+  let seen;
+  const ok = async (url, init) => { seen = { url, init }; return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: "{\"a\":1}" }] }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 7 } }) }; };
+  const g = makeGemini({ apiKey: "SECRETKEY", model: "m1", fetchFn: ok });
+  const r = await g({ system: "sys", prompt: "hello", schema: { type: "object" } });
+  assert.equal(r.text, "{\"a\":1}");
+  assert.deepEqual(r.usage, { in: 5, out: 7, thoughts: 0, cached: 0 });
+  assert.ok(!seen.url.includes("SECRETKEY"));
+  assert.equal(seen.init.headers["x-goog-api-key"], "SECRETKEY");
+  const sent = JSON.parse(seen.init.body);
+  assert.equal(sent.generationConfig.responseMimeType, "application/json");
+  assert.deepEqual(sent.generationConfig.responseJsonSchema, { type: "object" });
+  const bad = async () => ({ ok: false, status: 400, json: async () => ({ error: { status: "INVALID_ARGUMENT", message: "echo of the private prompt" } }) });
+  await assert.rejects(makeGemini({ apiKey: "k", model: "m", fetchFn: bad })({ system: "s", prompt: "p", schema: {} }), (e) => e.message === "gemini 400 INVALID_ARGUMENT");
+  await assert.rejects(makeGemini({ model: "m", fetchFn: ok })({ system: "s", prompt: "p", schema: {} }), /key not set/);
+});
+
+const TOKEN = "t".repeat(43);
+async function route(deps, b) {
+  const s = new Map();
+  const store = { async get(pk, sk) { return s.get(pk + "|" + sk) || null; }, async put(i) { s.set(i.pk + "|" + i.sk, i); }, async query() { return []; } };
+  await store.put({ pk: "USER#kyra", sk: "PROFILE", name: "kyra", bank_version: 1 });
+  await store.put({ pk: "USER#kyra", sk: "BANK#00000001", version: 1, bank });
+  await store.put({ pk: "DEVICE#" + hash(TOKEN), sk: "DEVICE", user: "kyra" });
+  const h = makeHandler(Object.assign({ store }, deps));
+  return h({ requestContext: { http: { method: "POST", path: "/v1/next" } }, headers: { Authorization: "Bearer " + TOKEN }, body: JSON.stringify(b) });
+}
+test("POST /v1/next: 503 without a model, 200 with the stored bank, 400 on a bad request", async () => {
+  assert.equal((await route({}, body())).statusCode, 503);
+  const llm = llmOf(screen([card({ label: "Walk", source: "bank:walk", duration_min: 20 })]));
+  const ok = await route({ llm, log: silent }, body());
+  assert.equal(ok.statusCode, 200);
+  assert.equal(JSON.parse(ok.body).source, "model");
+  assert.match(llm.calls[0].system, /Walk round the block/);
+  assert.equal((await route({ llm, log: silent }, { day: "no" })).statusCode, 400);
+});
+
+// ---- intake transcript and notes ----
+const intakeText = "INTERVIEWER: What does a weekday look like?\nPERSON: I take Roger to the bus at 7:40 and I want to write most mornings.";
+const noteAt = (t, text, o) => Object.assign({ t, text, kind: "note" }, o || {});
+
+test("the intake transcript goes into the stable part of the prompt, before the bank, and notes into the day part", async () => {
+  const llm = llmOf(screen([card()]));
+  const t = Date.UTC(2026, 10, 13, 16, 5); // 08:05 in Los Angeles
+  await makeNext({ llm, log: silent })({ bank, body: body(), intake: intakeText, notes: [noteAt(t, "My back is sore today.")], tz: "America/Los_Angeles" });
+  const c = llm.calls[0];
+  assert.ok(c.system.includes("write most mornings"));
+  assert.ok(c.system.indexOf("INTAKE INTERVIEW") < c.system.indexOf("THE PERSON'S BANK"));
+  assert.match(c.prompt, /^NOTES \(oldest first\):\n\[2026-11-13 08:05\] My back is sore today\./);
+  assert.ok(!c.system.includes("back is sore"));
+  assert.match(c.system, /note beats the interview/);
+});
+
+test("no transcript and no notes: neither section appears", async () => {
+  const llm = llmOf(screen([card()]));
+  await makeNext({ llm, log: silent })({ bank, body: body() });
+  assert.ok(!llm.calls[0].system.includes("INTAKE INTERVIEW (the"));
+  assert.ok(!llm.calls[0].prompt.includes("NOTES (oldest"));
+});
+
+test("a note typed a moment ago, sent with the request, is merged with stored notes once and in time order", async () => {
+  const llm = llmOf(screen([card()]));
+  const stored = [noteAt(2000, "second"), noteAt(1000, "first")];
+  const sent = [noteAt(2000, "second"), noteAt(3000, "typed just now", { kind: "reason", about: "walk" })];
+  await makeNext({ llm, log: silent })({ bank, body: body({ notes: sent }), notes: stored, tz: "UTC" });
+  const p = llm.calls[0].prompt;
+  assert.ok(p.indexOf("first") < p.indexOf("second") && p.indexOf("second") < p.indexOf("typed just now"));
+  assert.equal(p.split("second").length - 1, 1);
+  assert.match(p, /\(reason for declining card walk\) typed just now/);
+});
+
+test("notes are capped at the newest 40, trimmed, and stripped of markup", async () => {
+  const llm = llmOf(screen([card()]));
+  const many = [];
+  for (let i = 1; i <= 60; i++) { many.push(noteAt(i * 1000, "n" + i)); }
+  many.push(noteAt(99000, "<b>bold</b> " + "x".repeat(2000)));
+  await makeNext({ llm, log: silent })({ bank, body: body(), notes: many, tz: "UTC" });
+  const p = llm.calls[0].prompt;
+  assert.ok(!p.includes("] n1\n") && p.includes("] n60"));
+  assert.equal((p.match(/\n?\[1970-/g) || []).length, 40);
+  assert.ok(!p.includes("<b>") && !p.includes("x".repeat(1001)));
+});
+
+test("an oversized transcript is cut to the prompt limit", async () => {
+  const llm = llmOf(screen([card()]));
+  await makeNext({ llm, log: silent })({ bank, body: body(), intake: "a".repeat(200000) });
+  assert.ok(llm.calls[0].system.length < 150000 + 20000);
+});
+
+async function routeWith(deps, setup) {
+  const s = new Map();
+  const store = { async get(pk, sk) { return s.get(pk + "|" + sk) || null; }, async put(i) { s.set(i.pk + "|" + i.sk, i); }, async query(pk, p) { return [...s.values()].filter((i) => i.pk === pk && i.sk.startsWith(p)); }, async bumpVersion() { s.bumps = (s.bumps || 0) + 1; } };
+  await store.put({ pk: "USER#kyra", sk: "PROFILE", name: "kyra", bank_version: 1, tz: "America/Los_Angeles" });
+  await store.put({ pk: "USER#kyra", sk: "BANK#00000001", version: 1, bank });
+  await store.put({ pk: "DEVICE#" + hash(TOKEN), sk: "DEVICE", user: "kyra" });
+  await store.put({ pk: "USER#bob", sk: "INTAKE", text: "BOB SECRET", chars: 10, updated: 1 });
+  const h = makeHandler(Object.assign({ store }, deps));
+  const call = (method, path, b) => h({ requestContext: { http: { method, path } }, headers: { Authorization: "Bearer " + TOKEN }, body: b === undefined ? undefined : JSON.stringify(b) });
+  return { call, store, s };
+}
+
+test("PUT /v1/intake stores the transcript, GET reports only its size, and /v1/next reads it", async () => {
+  const llm = llmOf(screen([card()]));
+  const { call } = await routeWith({ llm, log: silent });
+  assert.equal((await call("PUT", "/v1/intake", { text: "" })).statusCode, 400);
+  assert.equal((await call("PUT", "/v1/intake", { text: "x".repeat(400 * 1024) })).statusCode, 413);
+  assert.equal((await call("PUT", "/v1/intake", { text: intakeText })).statusCode, 200);
+  const g = JSON.parse((await call("GET", "/v1/intake")).body);
+  assert.deepEqual(Object.keys(g).sort(), ["chars", "stored", "updated"]);
+  assert.equal((await call("POST", "/v1/next", body())).statusCode, 200);
+  assert.ok(llm.calls[0].system.includes("take Roger to the bus"));
+  assert.ok(!llm.calls[0].system.includes("BOB SECRET"));
+});
+
+test("POST /v1/notes is idempotent, validated, bumps the profile version, and /v1/next reads the last 14 days only", async () => {
+  const NOW = Date.UTC(2026, 10, 13, 20, 0);
+  const llm = llmOf(screen([card()]));
+  const { call, s } = await routeWith({ llm, log: silent, now: () => NOW });
+  const recent = NOW - 3600 * 1000, old = NOW - 20 * 24 * 3600 * 1000;
+  assert.equal((await call("POST", "/v1/notes", { notes: "x" })).statusCode, 400);
+  assert.equal((await call("POST", "/v1/notes", { notes: [{ t: 1 }] })).statusCode, 400);
+  assert.equal((await call("POST", "/v1/notes", { notes: [noteAt(recent, "I am travelling next week"), noteAt(old, "ancient note")] })).statusCode, 200);
+  await call("POST", "/v1/notes", { notes: [noteAt(recent, "I am travelling next week")] });
+  assert.equal([...s.keys()].filter((k) => k.includes("NOTE#")).length, 2);
+  assert.ok(s.bumps >= 1);
+  const list = JSON.parse((await call("GET", "/v1/notes")).body).notes;
+  assert.deepEqual(list.map((n) => n.text), ["I am travelling next week"]);
+  await call("POST", "/v1/next", body());
+  assert.match(llm.calls[0].prompt, /I am travelling next week/);
+  assert.ok(!/ancient note/.test(llm.calls[0].prompt));
+});
+
+test("a calendar event with no usable start and end is skipped, not an error", async () => {
+  const llm = llmOf(screen([card({ label: "Fits", duration_min: 50 })]));
+  const r = await makeNext({ llm, log: silent })({ bank, body: body({ context: { calendar: [{ start: "13:00", end: "12:00" }, { start: "00:00", end: "24:00" }, { start: "12:30", end: "13:30", title: "Appointment" }] } }) });
+  assert.equal(r.status, 200);
+  assert.match(llm.calls[0].prompt, /"free_minutes_now":60/);
+});
