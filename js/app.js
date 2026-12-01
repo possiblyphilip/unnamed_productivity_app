@@ -1269,6 +1269,16 @@
       });
       return;
     }
+    if (act === "closesheet" && ui.sheet === "replace") {
+      // The replace sheet slides back down before it goes.
+      var shEl = app.querySelector(".sheet.soft"), scEl = app.querySelector(".scrim.soft");
+      if (ui.sliding) { return; }
+      if (shEl && scEl) {
+        ui.sliding = true; shEl.classList.add("out"); scEl.classList.add("out");
+        setTimeout(function () { ui.sliding = false; if (ui.sheet === "replace") { ui.sheet = null; ui.replace = null; render(); } }, 260);
+        return;
+      }
+    }
     if (act === "closesheet") {
       if (ui.sheet === "now") { log.act("now_cancel", {}, Date.now()); ui.now = false; }
       if (ui.sheet === "about") { ui.draft = ""; ui.about = null; }
