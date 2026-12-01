@@ -67,7 +67,7 @@
       { title: "Clear data on this device", keys: ["a:clearall"], text: "Wipes what this device has saved: picks, settings and notes. It also signs this device out, so you would need a new setup link. Your account on the server is not touched. It asks first." }
     ] },
     { title: "Setup reminders", items: [
-      { title: "Connect calendar, Add About me", keys: ["a:snoozeask"], text: "If either is missing, a card at the top of the first screen asks for it. Not now quiets it for three days." }
+      { title: "Connect calendar, Share location, Add About me", keys: ["a:snoozeask"], text: "If any of these is missing, a card at the top of the first screen asks for it, one at a time. Not now quiets that one for three days." }
     ] }
   ];
 

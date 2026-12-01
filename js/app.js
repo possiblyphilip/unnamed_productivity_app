@@ -12,7 +12,7 @@
   // A refresh starts the day from scratch. Kept: the Google Calendar sign-in, the settings on the Integrations
   // screen, the impression log (a record of what was shown and done, which must outlive a refresh), the options the
   // person added and the queue of them not yet sent, and the server link (device token and upload marks, see sync.js). Anything Sync stores under cc. must be listed here.
-  var KEEP = { "cc.gcal": 1, "cc.lenses": 1, "cc.profile": 1, "cc.you": 1, "cc.log": 1, "cc.mybank": 1, "cc.sync": 1, "cc.syncmark": 1, "cc.calstatus": 1, "cc.added": 1, "cc.addedq": 1, "cc.snooze.cal": 1, "cc.snooze.about": 1 };
+  var KEEP = { "cc.gcal": 1, "cc.lenses": 1, "cc.profile": 1, "cc.you": 1, "cc.log": 1, "cc.mybank": 1, "cc.sync": 1, "cc.syncmark": 1, "cc.calstatus": 1, "cc.added": 1, "cc.addedq": 1, "cc.snooze.cal": 1, "cc.snooze.about": 1, "cc.snooze.loc": 1 };
   try {
     Object.keys(localStorage).forEach(function (k) { if (k.indexOf("cc.") === 0 && !KEEP[k]) { localStorage.removeItem(k); } });
   } catch (e) { /* storage blocked */ }
@@ -446,7 +446,7 @@
 
   // ---- asking for what is missing ----
   // A signed-in person with no calendar connected, or nothing stored under About me, is asked once at the top of
-  // the first screen of a block. One ask at a time, calendar first. "Not now" quiets it for three days; connecting
+  // the first screen of a block. One ask at a time, calendar, then location, then About me. "Not now" quiets it for three days; connecting
   // or saving removes it for good. Nothing is asked until the server has said what is missing, so it never flashes.
   var SNOOZE_MS = 3 * 24 * 3600 * 1000;
   var aboutStored = null; // null until the server has answered; then true or false
@@ -454,6 +454,7 @@
   function missingWhat() {
     if (!Sync.enabled()) { return null; }
     if (ui.calChecked && Sync.calendar.status() !== "ok" && !snoozed("cal")) { return "cal"; }
+    if (live.place && live.place.label !== "your location" && !snoozed("loc")) { return "loc"; }
     if (aboutStored === false && !snoozed("about")) { return "about"; }
     return null;
   }
@@ -465,6 +466,11 @@
       var renew = Sync.calendar.status() === "needs_reconnect";
       text = renew ? "Your calendar sign-in has run out. Reconnect it so suggestions keep working around your day." : "Connect your calendar so suggestions work around what is already planned.";
       act = "calconnect"; label = renew ? "Reconnect calendar" : "Connect calendar";
+    } else if (what === "loc") {
+      text = ui.locTried === "failed"
+        ? "Your location did not come through. Allow location for this site in your browser settings, then tap again."
+        : "Share your location so the weather, sunrise and sunset are yours and not a default city.";
+      act = "locate"; label = ui.locTried === "failed" ? "Try again" : "Share location";
     } else {
       text = "Tell me a little about yourself, such as your routines and what matters to you, so suggestions fit your life.";
       act = "aboutsheet"; label = "Add About me";
@@ -1181,6 +1187,7 @@
     live.moon = Ctx.moonFor(new Date());
     Ctx.locate().then(function (place) {
       live.place = place;
+      if (ui.locTried) { ui.locTried = place.label === "your location" ? "" : "failed"; }
       return Ctx.loadWeather(place);
     }).then(function (w) {
       live.weather = w.weather; live.sunrise = w.sunrise; live.sunset = w.sunset;
@@ -1292,7 +1299,7 @@
     else if (act === "resetday") { replayDay(); }
     else if (act === "clearhistory") { offers = []; log.clear(); }
     else if (act === "hidetest") { test.on = false; ui.drawer = false; }
-    else if (act === "locate") { loadLive(); ui.calMsg = "Asking for your location."; }
+    else if (act === "locate") { ui.locTried = "asked"; loadLive(); ui.calMsg = "Asking for your location."; }
     else if (act === "calconnect") {
       Ctx.calendar.connect(function (msg) {
         ui.calMsg = msg;
