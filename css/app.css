@@ -142,6 +142,9 @@ button.card:focus-visible, .pill:focus-visible, .row-btn:focus-visible, .integ:f
 @keyframes slideRight { from { transform: translateX(var(--x, 0px)); opacity: 1; } to { transform: translateX(130%); opacity: 0; } }
 @keyframes fadeOut { to { opacity: 0; } }
 @keyframes slideAway { to { transform: translateX(-110%); opacity: 0; } }
+/* The replace sheet fades in rather than appearing at once. */
+.scrim.soft, .sheet.soft { animation: fadeIn 0.45s ease both; }
+@media (prefers-reduced-motion: reduce) { .scrim.soft, .sheet.soft { animation: none; } }
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {
   .card.slide-right, .card.keep, .card.fade, .card.gone { animation-duration: 0.01s; animation-delay: 0s; }

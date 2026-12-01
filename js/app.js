@@ -656,8 +656,7 @@
         '<div class="actions"><button class="pill" data-act="nowsend">Log it</button><span class="count" id="count">' + ui.draft.length + " / 1000</span></div>";
     } else if (ui.sheet === "replace" && ui.replace) {
       body = "<h2>\u201c" + esc(ui.replace.text) + "\u201d</h2>" +
-        '<p class="ask">Swap it for something else?</p>' +
-        '<button class="row-btn" data-act="replaceone">Replace this card</button><button class="row-btn" data-act="replaceall">Replace all of them</button>';
+        '<button class="row-btn" data-act="replaceone">Replace</button><button class="row-btn" data-act="replaceall">Replace all</button>';
     } else if (ui.sheet === "why" && ui.why) {
       body = whyHtml(x, ui.why);
     } else if (ui.sheet === "palette") {
@@ -671,7 +670,8 @@
         return '<button class="row-btn" data-act="daymode" data-mode="' + d[0] + '">' + d[1] + "</button>";
       }).join("");
     }
-    return '<div class="scrim" data-act="closesheet"></div><div class="sheet">' + body + '<button class="quiet" data-act="closesheet">Close</button></div>';
+    var soft = ui.sheet === "replace" ? " soft" : "";
+    return '<div class="scrim' + soft + '" data-act="closesheet"></div><div class="sheet' + soft + '">' + body + '<button class="quiet" data-act="closesheet">Close</button></div>';
   }
 
   // A web page cannot hide the browser's address bar by itself. Added to the home screen it opens without
