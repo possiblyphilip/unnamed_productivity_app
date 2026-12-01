@@ -10,7 +10,7 @@ const HEALTH = /\b(cure[sd]?|treat(?:s|ed|ment|ments)?|diagnos\w*|symptoms?|horm
 
 const LIMITS = {
   title: 60, text: 160, label: 48, step: 140, steps: 8, goal: 40, why: 240, lens_note: 160,
-  minDur: 1, maxDur: 240, cardsPerScreen: 4, windowMin: 90, defaultBuffer: 10, dayEnd: 24 * 60 - 1
+  minDur: 1, maxDur: 240, cardsPerScreen: 4, cardsMax: 7, windowMin: 90, defaultBuffer: 10, dayEnd: 24 * 60 - 1
 };
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -121,7 +121,7 @@ function build(raw, ctx) {
     const local = Object.assign({}, ctx, { banned, seen: new Set() });
     const kept = [];
     for (const rc of rs.cards) {
-      if (kept.length >= LIMITS.cardsPerScreen) { break; }
+      if (kept.length >= LIMITS.cardsMax) { break; }
       const r = cleanCard(rc, local, f.free, buffer);
       if (r.problem) { problems.push(path + " " + r.problem); continue; }
       local.seen.add(norm(r.card.label));
@@ -146,6 +146,7 @@ function build(raw, ctx) {
       node.cards.push(id);
       k.id = id;
     }
+    // The first few are on screen; any more wait below until the person pushes the cards up.
     node.show = Math.min(node.cards.length, LIMITS.cardsPerScreen);
     // Children: the screen after each pick, planned for the time the pick will have taken. A child that comes back
     // with nothing usable is left out; the app asks again when it gets there.

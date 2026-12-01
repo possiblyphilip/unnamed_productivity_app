@@ -96,7 +96,7 @@ test("output is built from a whitelist: markup stripped, unknown fields and mode
   cards[1].text = "<img src=x onerror=alert(1)> Tidy the desk\u0000";
   const { r } = await run(Object.assign(screen(cards, "<b>Now</b>"), { surprise: 1 }));
   const rn = root(r);
-  assert.equal(rn.cards.length, 4);
+  assert.equal(rn.cards.length, 6);
   assert.equal(rn.show, 4);
   assert.equal(rn.title, "Now");
   assert.ok(!/[<>]/.test(JSON.stringify(r.body)));
