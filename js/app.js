@@ -604,10 +604,10 @@
     } else if (ui.sheet === "about") {
       var ab = ui.about || {}, info = ab.info;
       body = "<h2>About me</h2>" +
-        '<p class="ask">Paste the conversation where you told an AI about your life and routines, or choose a text file. It is kept in your account and read with every screen. Saving replaces what is stored. Longer text costs more per screen.</p>' +
+        '<p class="ask">Paste the conversation where you told an AI about your life and routines, or choose a text file. It is kept in your account and read with every screen. Saving adds to what is already stored. Longer text costs more per screen.</p>' +
         '<p class="detail">' + (info ? (info.stored ? "Stored: " + info.chars.toLocaleString() + " characters, saved " + new Date(info.updated).toLocaleDateString() + "." : "Nothing stored yet.") : "Checking what is stored.") + "</p>" +
         '<textarea id="aboutdoc" placeholder="Paste here">' + esc(ui.draft) + "</textarea>" +
-        '<div class="actions"><button class="pill" data-act="aboutsave"' + (ab.busy ? " disabled" : "") + '>' + (ab.busy ? "Saving" : "Save") + '</button><button type="button" class="quiet" data-act="aboutfile">Choose a file</button><span class="count" id="aboutcount">' + ui.draft.length.toLocaleString() + " / " + ABOUT_MAX.toLocaleString() + "</span></div>" +
+        '<div class="actions"><button class="pill" data-act="aboutsave"' + (ab.busy ? " disabled" : "") + '>' + (ab.busy ? "Saving" : (info && info.stored ? "Add" : "Save")) + '</button><button type="button" class="quiet" data-act="aboutfile">Choose a file</button>' + (info && info.stored ? '<button type="button" class="quiet" data-act="aboutreplace"' + (ab.busy ? " disabled" : "") + '>Replace everything</button>' : "") + '<span class="count" id="aboutcount">' + ui.draft.length.toLocaleString() + " / " + ABOUT_MAX.toLocaleString() + "</span></div>" +
         (ab.msg ? '<p class="note-line">' + esc(ab.msg) + "</p>" : "");
     } else if (ui.sheet === "reject" && ui.reject) {
       body = "<h2>\u201c" + esc(ui.reject.text) + "\u201d</h2>" +
@@ -1182,17 +1182,18 @@
       return;
     }
     if (act === "aboutfile") { var ap = document.getElementById("aboutpick"); if (ap) { ap.value = ""; ap.click(); } return; }
-    if (act === "aboutsave") {
+    if (act === "aboutsave" || act === "aboutreplace") {
       var doc = ui.draft.trim(), ab2 = ui.about || (ui.about = {});
       if (ab2.busy) { return; }
       if (!doc) { ab2.msg = "Paste some text or choose a file first."; render(); return; }
       if (doc.length > ABOUT_MAX) { ab2.msg = "That is " + doc.length.toLocaleString() + " characters. The limit is " + ABOUT_MAX.toLocaleString() + "."; render(); return; }
-      if (ab2.info && ab2.info.stored && !window.confirm("Replace the " + ab2.info.chars.toLocaleString() + " characters already stored?")) { return; }
+      var wipe = act === "aboutreplace";
+      if (wipe && !window.confirm("Replace all " + (ab2.info && ab2.info.chars ? ab2.info.chars.toLocaleString() + " characters " : "") + "already stored with this text?")) { return; }
       ab2.busy = true; ab2.msg = ""; render();
-      Sync.intakePut(doc).then(function (r) {
-        ab2.busy = false; ab2.info = { stored: true, chars: r.chars, updated: Date.now() }; ab2.msg = "Saved."; ui.draft = ""; render();
+      Sync.intakePut(doc, wipe).then(function (r) {
+        ab2.busy = false; ab2.info = { stored: true, chars: r.chars, updated: Date.now() }; ab2.msg = wipe ? "Replaced." : "Added."; ui.draft = ""; render();
       }, function (e) {
-        ab2.busy = false; ab2.msg = e && e.status === 413 ? "That is too large for the server." : "Could not save. Check the connection and try again."; render();
+        ab2.busy = false; ab2.msg = e && e.status === 413 ? "That would pass the " + ABOUT_MAX.toLocaleString() + " character limit. Shorten it, or use Replace everything." : "Could not save. Check the connection and try again."; render();
       });
       return;
     }

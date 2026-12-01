@@ -126,10 +126,10 @@
   function notesPending() { return load(NQ, []); }
 
   // ---- about me ----
-  // The interview transcript (or any text the person wrote about themselves). One document, replaced as a whole.
-  // The server only ever reads back its size and date.
+  // The interview transcript (or any text the person wrote about themselves). One document: a save adds to it,
+  // and replace = true starts it over. The server only ever reads back its size and date.
   function intakeGet() { return call("GET", "/v1/intake"); }
-  function intakePut(text) { return call("PUT", "/v1/intake", { text: text }); }
+  function intakePut(text, replace) { return call("PUT", "/v1/intake", replace ? { text: text, replace: true } : { text: text }); }
 
   // ---- model-written screens ----
   // POST /v1/next returns a bundle the app walks like any other. Rejects with an error carrying `status`

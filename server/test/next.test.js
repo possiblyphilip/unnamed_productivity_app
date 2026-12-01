@@ -275,6 +275,25 @@ test("PUT /v1/intake stores the transcript, GET reports only its size, and /v1/n
   assert.ok(!llm.calls[0].system.includes("BOB SECRET"));
 });
 
+test("PUT /v1/intake adds to what is stored under a dated divider, replace: true starts over, and the total is capped", async () => {
+  const NOW = Date.UTC(2026, 11, 2, 12, 0);
+  const llm = llmOf(screen([card()]));
+  const { call, store } = await routeWith({ llm, log: silent, now: () => NOW });
+  const first = JSON.parse((await call("PUT", "/v1/intake", { text: "first part  \n" })).body);
+  assert.equal(first.added, false);
+  const second = JSON.parse((await call("PUT", "/v1/intake", { text: "  second part" })).body);
+  assert.equal(second.added, true);
+  const row = await store.get("USER#kyra", "INTAKE");
+  assert.equal(row.text, "first part\n\n--- Added 2026-12-02 ---\n\nsecond part");
+  assert.equal(row.chars, row.text.length);
+  // Too much to add: refused, and what was stored is untouched.
+  assert.equal((await call("PUT", "/v1/intake", { text: "z".repeat(150000) })).statusCode, 413);
+  assert.equal((await store.get("USER#kyra", "INTAKE")).text, row.text);
+  // Replace starts over.
+  assert.equal((await call("PUT", "/v1/intake", { text: "fresh", replace: true })).statusCode, 200);
+  assert.equal((await store.get("USER#kyra", "INTAKE")).text, "fresh");
+});
+
 test("POST /v1/notes is idempotent, validated, bumps the profile version, and /v1/next reads the last 14 days only", async () => {
   const NOW = Date.UTC(2026, 10, 13, 20, 0);
   const llm = llmOf(screen([card()]));

@@ -4,6 +4,7 @@
 //   node server/admin.js add-user kyra
 //   node server/admin.js add-device kyra-ab12
 //   node server/admin.js revoke <token>
+//   node server/admin.js set-intake <user id> <file>   (replaces)   |   add-intake <user id> <file>   (adds)
 // Needs UC_API (the function URL) and, for setup links, UC_APP (where the app is hosted).
 // The SDK is not installed locally: run `npm i --no-save @aws-sdk/client-dynamodb @aws-sdk/lib-dynamodb` once in server/.
 const crypto = require("crypto");
@@ -39,5 +40,15 @@ async function device(user) {
     if (!(await store.get("USER#" + arg, "PROFILE"))) { throw new Error("no such user id"); }
     await store.put({ pk: "USER#" + arg, sk: "INTAKE", text, chars: text.length, updated: Date.now() });
     console.log("stored", text.length, "characters");
-  } else { console.error("usage: add-user <name> | add-device <user id> | revoke <token> | set-intake <user id> <file>"); process.exit(2); }
+  } else if (cmd === "add-intake" && arg && process.argv[4]) {
+    // Adds a file to the stored text under a dated divider (what the app's Save does). Prints only the size.
+    const add = require("fs").readFileSync(process.argv[4], "utf8").trim();
+    const row = await store.get("USER#" + arg, "INTAKE");
+    if (!add) { throw new Error("file is empty"); }
+    if (!row) { throw new Error("nothing stored yet: use set-intake first"); }
+    const text = row.text.replace(/\s+$/, "") + "\n\n--- Added " + new Date().toISOString().slice(0, 10) + " ---\n\n" + add;
+    if (text.length > 150000) { throw new Error("would pass the 150,000 character limit"); }
+    await store.put({ pk: "USER#" + arg, sk: "INTAKE", text, chars: text.length, updated: Date.now() });
+    console.log("stored", text.length, "characters");
+  } else { console.error("usage: add-user <name> | add-device <user id> | revoke <token> | set-intake <user id> <file> | add-intake <user id> <file>"); process.exit(2); }
 })().catch((e) => { console.error(e.message); process.exit(1); });

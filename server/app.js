@@ -6,6 +6,7 @@ const MAX_IMPRESSIONS = 200;        // per POST /log
 const MAX_IMPRESSION_BYTES = 100 * 1024; // DynamoDB items cap at 400 KB
 
 const MAX_INTAKE_BYTES = 300 * 1024; // one DynamoDB item; the prompt itself takes at most 150,000 characters
+const MAX_INTAKE_CHARS = 150000;    // same as next.js: what the model is given
 const NOTE_DAYS = 14;
 const MAX_BANK_BYTES = 350 * 1024;  // items cap at 400 KB; past this the bank moves to S3
 const BANKS_KEPT = 10;              // older versions are pruned
@@ -225,13 +226,21 @@ function makeHandler(deps) {
       return json(r.status, r.body);
     },
     // The interview transcript, kept as text so the model can read the person's own words (SERVER.md, "Model-written
-    // screens"). Replaced as a whole. Only its size and date are ever read back.
+    // screens"). Saving adds to what is stored, under a dated divider, unless the body says replace: true. The model is
+    // given at most MAX_INTAKE_CHARS from the start, so an addition that would push the total past that is refused
+    // rather than letting the newest text fall off the end. Only its size and date are ever read back.
     "PUT /v1/intake": async (user, body) => {
-      const text = body && body.text;
+      let text = body && body.text;
       if (typeof text !== "string" || !text.trim()) { return json(400, { error: "text must be a non-empty string" }); }
+      const replace = !!(body && body.replace === true);
+      const row = replace ? null : await store.get("USER#" + user, "INTAKE");
+      if (row && typeof row.text === "string" && row.text.trim()) {
+        text = row.text.replace(/\s+$/, "") + "\n\n--- Added " + new Date(now()).toISOString().slice(0, 10) + " ---\n\n" + text.trim();
+        if (text.length > MAX_INTAKE_CHARS) { return json(413, { error: "adding this would pass the limit", limit: MAX_INTAKE_CHARS, chars: text.length }); }
+      }
       if (Buffer.byteLength(text) > MAX_INTAKE_BYTES) { return json(413, { error: "transcript is too large" }); }
       await store.put({ pk: "USER#" + user, sk: "INTAKE", text, chars: text.length, updated: now() });
-      return json(200, { stored: true, chars: text.length });
+      return json(200, { stored: true, chars: text.length, added: !!row });
     },
     "GET /v1/intake": async (user) => {
       const row = await store.get("USER#" + user, "INTAKE");
