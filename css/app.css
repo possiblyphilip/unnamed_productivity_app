@@ -74,6 +74,7 @@ button.card:focus-visible, .pill:focus-visible, .row-btn:focus-visible, .integ:f
 
 .scrim { position: absolute; inset: 0; z-index: 20; border: 0; background: rgba(40, 50, 45, 0.45); }
 .sheet { position: absolute; left: 0; right: 0; bottom: 0; z-index: 21; background: var(--card); color: var(--card-ink); border-radius: 24px 24px 0 0; padding: 18px 16px calc(18px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 8px; }
+.sheet.centre { top: 0; bottom: 0; left: 16px; right: 16px; margin: auto; height: fit-content; max-height: calc(100% - 64px); overflow-y: auto; border-radius: 24px; padding-bottom: 18px; }
 .sheet h2 { margin: 0 0 4px 4px; font-size: 1rem; font-weight: 700; }
 .row-btn { text-align: left; border: 0; background: var(--panel); color: var(--card-ink); border-radius: 16px; padding: 12px 14px; font-weight: 600; }
 .row-btn small { display: block; font-weight: 400; font-size: 0.82rem; }

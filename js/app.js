@@ -670,8 +670,8 @@
         return '<button class="row-btn" data-act="daymode" data-mode="' + d[0] + '">' + d[1] + "</button>";
       }).join("");
     }
-    var soft = ui.sheet === "replace" ? " soft" : "";
-    return '<div class="scrim' + soft + '" data-act="closesheet"></div><div class="sheet' + soft + '">' + body + '<button class="quiet" data-act="closesheet">Close</button></div>';
+    var soft = ui.sheet === "replace" ? " soft" : "", centre = ui.sheet === "why" ? " centre" : "";
+    return '<div class="scrim' + soft + '" data-act="closesheet"></div><div class="sheet' + soft + centre + '">' + body + '<button class="quiet" data-act="closesheet">Close</button></div>';
   }
 
   // A web page cannot hide the browser's address bar by itself. Added to the home screen it opens without
