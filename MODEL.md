@@ -29,7 +29,7 @@ Working draft. The server plans a day as a tree of offers (a bundle). The web ap
 | `window` | `[start, end]` local times of the block the node belongs to |
 | `cards` | Up to 8 card ids, already in the order to show them (the first `show` are on screen). All conditions have been applied by the planner |
 | `quiet` | Text to show when there are no cards ("Nothing needed tonight.") |
-| `show` | How many of `cards` are on screen (one to four). The cards after that wait below and fade in when the person pushes the cards up (swipe up, scroll, arrow down). At most four more |
+| `show` | How many of `cards` are on screen (one to four). The cards after that are a reserve, not shown. A long press on a card offers to replace that card, or all of them, with the next ones from the reserve, in place. When the reserve runs out a new set is asked for. At most four more |
 | `title` inside a category | The path, for example "Movement · Stretching" |
 | `children` | Outcome key to node id. Keys: `picked:<card id>`, `expired`, and `back` inside a category. Every card has its own child, and a picked card never appears in it |
 | `facts` | What is true at this node (for the planner and the checker). The app ignores it |
@@ -108,7 +108,7 @@ Fields carried on the option but not read yet: `duration_range`, `duration_basis
 
 ## Events (device to server)
 
-`offer_shown`, `card_viewed` (with count and dwell), `card_picked`, `card_rejected` (with `reason`: `not_feeling_it` or `more`, and the user's words when given), `cards_revealed` (pushed up to see more), `category_back`, `offer_expired` (inaction), `app_opened`, `bundle_exhausted`, `note_sent`, `day_mode_set`, `adjustment_undone`, `branch_changed`, `lens_changed`. Each carries `node`, `cards`, `tags` as received, a context hash, a timestamp and an idempotency key.
+`offer_shown`, `card_viewed` (with count and dwell), `card_picked`, `card_rejected` (with `reason`: `not_feeling_it` or `more`, and the user's words when given), `cards_replaced` (swapped for reserve cards), `category_back`, `offer_expired` (inaction), `app_opened`, `bundle_exhausted`, `note_sent`, `day_mode_set`, `adjustment_undone`, `branch_changed`, `lens_changed`. Each carries `node`, `cards`, `tags` as received, a context hash, a timestamp and an idempotency key.
 
 ## Impression log
 
@@ -122,14 +122,14 @@ Separate from the learner's counts and from the events above: a raw record of ev
 | `slice`, `dow`, `minutes` | Weekday or weekend by daypart, day of week, minute of the day |
 | `lenses` | Every lens state that is true at that moment, **whether or not the lens is switched on** and whether or not it predicts anything: moon (group, name, sign), sleep (hours, state), cycle (day, phase), astrology (season, sun, relation, life path), weather, daylight, energy, day mode, minutes to the next event. `enabled` says which lenses were on |
 | `ctx` | The context snapshot kept with picks (astrology, all-day count) |
-| `cards` | Every card on the node in the planned order: `pos`, `card`, `option`, `active`, `onScreen` (on screen or waiting below) and `seenAt` (when it first came into view, so cards revealed later get a later time) |
+| `cards` | Every card on the node in the planned order: `pos`, `card`, `option`, `active`, `onScreen` (on screen or in reserve) and `seenAt` (when it first came into view, so cards swapped in later get a later time) |
 | `views` | `[start, end]` for each stretch in which the set was actually on screen. The count is how many times it was looked at, the sum is the dwell. Leaving the app, opening the menu or another screen ends a view and coming back starts another |
-| `events` | What was done, in order: `tap`, `swipe_right`, `swipe_left`, `reveal` (with `how`: `swipe_up`, `scroll`, `key`, `tap`), `back`, `nav`, `reject_reason` (`not_feeling_it` or `more`; the words themselves go to notes, not here) |
+| `events` | What was done, in order: `tap`, `swipe_right`, `swipe_left`, `replace` (with `scope`: `one` or `all`, and the card ids `out` and `in`), `back`, `nav`, `reject_reason` (`not_feeling_it` or `more`; the words themselves go to notes, not here) |
 | `outcome`, `pick` | `picked`, `rejected`, `back`, `nav`, `expired` (inaction), `left` (the page was closed or reloaded) or `open` while still showing, and the option picked or turned down |
 
-`Log.attention(r)` reads an impression as `acted`, `looked` (on screen 3 seconds or more, then expired or left) or `glanced` (barely seen, so it says little about the options). Cards below the fold that were never revealed count as not seen, not as turned down.
+`Log.attention(r)` reads an impression as `acted`, `looked` (on screen 3 seconds or more, then expired or left) or `glanced` (barely seen, so it says little about the options). Reserve cards that were never swapped in count as not seen, not as turned down.
 
-A set opens when it appears and closes on the first pick, rejection, back or navigation, or when the clock moves the person to the next node. A set is not opened while the cards are hidden after a pick. "More for me" is a push up (swipe up, scroll or arrow down), recorded as `reveal`.
+A set opens when it appears and closes on the first pick, rejection, back or navigation, or when the clock moves the person to the next node. A set is not opened while the cards are hidden after a pick. Replacing cards is recorded as `replace`.
 
 ## Privacy split
 

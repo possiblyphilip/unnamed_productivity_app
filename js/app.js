@@ -110,7 +110,7 @@
     });
   }
 
-  // Options the person added (long press on a card, or "what I am doing now"), with every time each was used.
+  // Options the person added ("what I am doing now"), with every time each was used.
   // They go to the planner as cards. The server keeps the same list so it survives a change of phone.
   var added = load("cc.added", {});
   function addedIdFor(text) { return "added:" + (text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "something"); }
@@ -167,7 +167,7 @@
   }
   applyPalette();
 
-  var ui = { diag: null, sheet: null, menu: false, screen: "today", drawer: false, draft: "", noteSent: false, calMsg: "", hold: false, exiting: null, enterOnce: false, titleNew: false, reject: null, add: null, now: false };
+  var ui = { diag: null, sheet: null, menu: false, screen: "today", drawer: false, draft: "", noteSent: false, calMsg: "", hold: false, exiting: null, enterOnce: false, titleNew: false, reject: null, replace: null, swap: null, fresh: null, now: false };
   var holdTimer = null;
   var exitTimer = null;
   var live = { weather: [], sunrise: "07:00", sunset: "17:00", calendar: [], other: [], allDay: [], cals: [], calFailed: [], calState: "", place: null, moon: Ctx.moonFor(new Date()) };
@@ -328,8 +328,8 @@
 
   function isActive(card) { return !!(card.signal && card.signal.energy > 0); }
 
-  // Every card on the node. The first `show` are on screen; the rest wait below and fade in when the
-  // cards are pushed up. The learned order only reorders within each group.
+  // Every card on the node. The first `show` are on screen; the rest wait in reserve to replace a card the person
+  // long presses. The learned order only reorders within each group.
   function cardsFor(x) {
     var cards = x.view.cards.slice();
     if (!cards.length) { return [quietCard(x)]; }
@@ -347,13 +347,20 @@
     return order(cards.slice(0, show)).concat(order(cards.slice(show)));
   }
 
-  // What is on screen: the cards on show, plus the ones below once they have been pushed up into view.
+  // What is on screen: the first `show` cards, with any the person has replaced swapped for one from the reserve
+  // (the cards after the first `show`). Nothing else is shown.
+  function swapOf(x) { return ui.swap && ui.swap.view === x.view.id ? ui.swap : null; }
   function shownCards(x) {
     var all = cardsFor(x), node = x.view.node;
-    if (!node || !node.show || ui.revealFor === x.view.id) { return all; }
-    return all.slice(0, node.show);
+    if (!node || !node.show) { return all; }
+    var sw = swapOf(x), byId = {};
+    all.forEach(function (c) { byId[c.id] = c; });
+    return all.slice(0, node.show).map(function (c) {
+      var id = c.id;
+      while (sw && sw.map[id]) { id = sw.map[id]; }
+      return byId[id] || c;
+    });
   }
-  function hasMore(x) { var n = x.view.node; return !!(n && n.show && n.cards.length > n.show && ui.revealFor !== x.view.id); }
 
   function operational(x) {
     var out = [], m = x.m, c = x.c, next = x.live.next;
@@ -501,30 +508,18 @@
           cls += ex.how === "swipe" ? " slide-right" : " keep";
           if (ex.how === "swipe" && ex.dx) { style = ' style="--x:' + Math.round(ex.dx) + 'px"'; }
         } else if (ex.goneId === c.id) { cls += " gone"; }
-        else if (ex.pickedId || ex.added) { cls += " fade"; }
+        else if (ex.pickedId) { cls += " fade"; }
         return '<div class="' + cls + '"' + style + '>' + esc(c.text) + "</div>";
       }).join("") + "</div>";
     }
     if (ui.hold) { return greetingHtml(x) + '<div class="stack empty"' + boxStyle() + "></div>"; }
-    var shownN = v.node.show || cards.length, fresh = ui.revealAnim && ui.revealFor === v.id;
     return greetingHtml(x) + '<div class="stack' + (ui.enterOnce ? " enter" : "") + '">' + cards.map(function (c, i) {
       if (c.tags && c.tags.kind === "quiet") { return '<div class="card still">' + esc(c.text) + "</div>"; }
       var away = ui.reject && ui.reject.id === c.id ? " away" : "";
-      var btn = '<button class="card' + away + (fresh && i >= shownN ? " fresh" : "") + '" data-act="pick" data-id="' + esc(c.id) + '">' + esc(c.text) + "</button>";
+      var btn = '<button class="card' + away + (ui.fresh && ui.fresh[c.id] ? " fresh" : "") + '" data-act="pick" data-id="' + esc(c.id) + '">' + esc(c.text) + "</button>";
       if (c.opens) { return btn; }
       return '<div class="cw">' + btn + '<button type="button" class="info" data-act="why" data-id="' + esc(c.id) + '" aria-label="Why this: ' + esc(c.text) + '">i</button></div>';
     }).join("") + "</div>";
-  }
-
-  // Pushing the cards up (swipe up, scroll, arrow down) brings in the rest. They stay until the screen changes.
-  function reveal(how) {
-    if (ui.hold || ui.exiting || ui.sheet || ui.screen !== "today") { return; }
-    var x = compute();
-    if (!hasMore(x)) { return; }
-    log.reveal(Date.now(), how || "swipe_up");
-    ui.revealFor = x.view.id; ui.revealAnim = true;
-    render();
-    ui.revealAnim = false;
   }
 
   // Which section of the stats screen a chip opens onto.
@@ -659,10 +654,10 @@
       body = "<h2>What are you doing right now?</h2>" +
         '<textarea id="note" maxlength="1000" placeholder="For example: messaging someone">' + esc(ui.draft) + '</textarea>' +
         '<div class="actions"><button class="pill" data-act="nowsend">Log it</button><span class="count" id="count">' + ui.draft.length + " / 1000</span></div>";
-    } else if (ui.sheet === "add" && ui.add) {
-      body = "<h2>\u201c" + esc(ui.add.text) + "\u201d</h2>" +
-        '<p class="ask">Doing something else? Add it. This card stays as it was.</p><textarea id="note" maxlength="1000" placeholder="What are you doing?">' + esc(ui.draft) + '</textarea>' +
-        '<div class="actions"><button class="pill" data-act="addsend">Add and start</button><span class="count" id="count">' + ui.draft.length + " / 1000</span></div>";
+    } else if (ui.sheet === "replace" && ui.replace) {
+      body = "<h2>\u201c" + esc(ui.replace.text) + "\u201d</h2>" +
+        '<p class="ask">Swap it for something else?</p>' +
+        '<button class="row-btn" data-act="replaceone">Replace this card</button><button class="row-btn" data-act="replaceall">Replace all of them</button>';
     } else if (ui.sheet === "why" && ui.why) {
       body = whyHtml(x, ui.why);
     } else if (ui.sheet === "palette") {
@@ -937,40 +932,33 @@
     return o;
   }
 
-  function pick(id, how, dx, added) {
+  function pick(id, how, dx) {
     var x = compute();
     var cards = shownCards(x);
     var card = cardsFor(x).filter(function (c) { return c.id === id; })[0];
     if (!card || !x.view.node) { return; }
-    // `added` is text the person typed after a long press. It becomes an option of its own; the card they
-    // pressed stays recorded as shown and is not credited as picked.
-    var addedId = added ? addedIdFor(added) : null, before = previousThing(x);
-    if (added) {
-      log.act("add_pick", { card: card.id, from: card.option, option: addedId, text: added }, Date.now());
-      rememberAdded(addedId, added, Date.now());
-      Sync.addedSend({ id: addedId, text: added, from: card.option, t: Date.now(), via: "card", day: todayKey(), slice: x.slice, dow: new Date().getDay(), minutes: x.m, prev: before.prev, since: before.since });
-    }
-    else { log.act(how === "swipe" ? "swipe_right" : "tap", { card: card.id, option: card.option, dx: dx || 0 }, Date.now()); }
+    var before = previousThing(x);
+    log.act(how === "swipe" ? "swipe_right" : "tap", { card: card.id, option: card.option, dx: dx || 0 }, Date.now());
     offers.push({
       t: Date.now(), slice: x.slice, lens: Object.assign({}, x.states), ctx: ctxSnap(x),
       shown: cards.map(function (c) { return { o: c.option, a: isActive(c) }; }),
-      picked: added ? null : card.option, pickedActive: added ? undefined : isActive(card), added: added ? { option: addedId, text: added, from: card.option } : undefined, prev: before.prev, since: before.since, source: test.minutes !== null ? "test" : "live"
+      picked: card.option, pickedActive: isActive(card), prev: before.prev, since: before.since, source: test.minutes !== null ? "test" : "live"
     });
     if (offers.length > 3000) { offers = offers.slice(offers.length - 3000); }
     var child = Model.childFor(x.view.node, card);
     // Opening a category is only navigation: it is not an activity and it does not move the day on.
     if (!card.opens) {
-      S.activity = { option: added ? addedId : card.option, label: added || card.label || card.text, steps: card.steps || null, at: x.m, until: x.m + (card.duration_min || 0) };
+      S.activity = { option: card.option, label: card.label || card.text, steps: card.steps || null, at: x.m, until: x.m + (card.duration_min || 0) };
       if (test.auto) { S.advance = 30; }
     }
     if (modelOn()) {
       if (!card.opens) {
-        var plabel = added || card.label || card.text;
-        recordModel({ picked: { label: plabel, option: added ? null : modelOption(card) } }, x.m);
+        var plabel = card.label || card.text;
+        recordModel({ picked: { label: plabel, option: modelOption(card) } }, x.m);
         noteRecent("picked", plabel);
       }
       // A first-screen pick has its next screen already. Anything else asks the server again.
-      if (!child || added) { M.bundle = null; S.cursor = null; }
+      if (!child) { M.bundle = null; S.cursor = null; }
       else { S.cursor = { node: child, setAt: x.m }; }
     } else { S.cursor = { node: child || x.view.id, setAt: x.m }; }
 
@@ -978,7 +966,7 @@
     var box = document.querySelector(".mid .stack");
     ui.boxHeight = box ? box.offsetHeight : 0;
     how = how || "tap";
-    ui.exiting = { cards: cards.filter(function (c) { return !(c.tags && c.tags.kind === "quiet"); }), pickedId: added ? null : card.id, added: !!added, how: how, dx: dx || 0 };
+    ui.exiting = { cards: cards.filter(function (c) { return !(c.tags && c.tags.kind === "quiet"); }), pickedId: card.id, how: how, dx: dx || 0 };
     ui.titleNew = !card.opens;
     clearTimeout(holdTimer);
     clearTimeout(exitTimer);
@@ -1010,18 +998,63 @@
     render();
   }
 
-  // Swipe left: a kind question first. "Not feeling it" or a few words, then the planner answers with a
-  // new set that leaves the option out for the rest of the day.
-  function startAdd(id) {
+  // Long press on a card: replace it, or every card on screen, with something else. The replacements come from
+  // the reserve on this screen. When the reserve runs out, a new set is asked for, leaving these out.
+  function startReplace(id) {
     var x = compute();
     var card = cardsFor(x).filter(function (c) { return c.id === id; })[0];
     if (!card || card.opens || (card.tags && card.tags.kind === "quiet")) { return false; }
     log.act("long_press", { card: card.id, option: card.option }, Date.now());
-    ui.add = { id: id, text: card.text, option: card.option };
-    ui.sheet = "add";
-    ui.draft = "";
+    ui.replace = { id: id, text: card.text, option: card.option };
+    ui.sheet = "replace";
     render();
     return true;
+  }
+  function doReplace(all) {
+    var x = compute(), r = ui.replace, node = x.view.node;
+    ui.sheet = null; ui.replace = null;
+    if (!r || !node) { render(); return; }
+    var vis = shownCards(x).filter(function (c) { return !(c.tags && c.tags.kind === "quiet"); });
+    var targets = all ? vis : vis.filter(function (c) { return c.id === r.id; });
+    if (!targets.length) { render(); return; }
+    var sw = swapOf(x) || (ui.swap = { view: x.view.id, map: {}, used: {}, fresh: {} });
+    var extras = cardsFor(x).slice(node.show || 0).filter(function (c) { return !sw.used[c.id]; });
+    var t = Date.now();
+    targets.forEach(function (c) {
+      offers.push({
+        t: t, slice: x.slice, lens: Object.assign({}, x.states), ctx: ctxSnap(x),
+        shown: vis.map(function (v) { return { o: v.option, a: isActive(v) }; }),
+        picked: null, rejected: c.option, reason: "replaced", source: test.minutes !== null ? "test" : "live"
+      });
+    });
+    if (modelOn()) {
+      recordModel({ declined: targets.map(function (c) { return { label: c.label || c.text, option: modelOption(c), reason: null }; }) }, x.m);
+      targets.forEach(function (c) { noteRecent("declined", c.label || c.text); });
+    }
+    if (extras.length >= targets.length) {
+      var out = [], inn = [];
+      sw.fresh = {};
+      targets.forEach(function (c, i) {
+        sw.map[c.id] = extras[i].id; sw.used[extras[i].id] = true; sw.fresh[extras[i].id] = true;
+        out.push(c.id); inn.push(extras[i].id);
+      });
+      log.replace(t, all ? "all" : "one", out, inn);
+      ui.fresh = sw.fresh;
+      saveAll();
+      render();
+      ui.fresh = null;
+      return;
+    }
+    log.act("reject_reason", { card: targets[0].id, option: targets[0].option, reason: "replaced" }, t);
+    if (modelOn()) { M.bundle = null; S.cursor = null; }
+    else {
+      var key = x.view.id;
+      targets.forEach(function (c) { key = sess.reject(key, c.option); });
+      S.cursor = { node: key, setAt: x.m };
+    }
+    ui.enterOnce = true;
+    saveAll();
+    render();
   }
 
   // Long press on the background: tell the app what is happening right now. Nothing on screen changes except the
@@ -1049,6 +1082,8 @@
     render();
   }
 
+  // Swipe left: a kind question first. "Not feeling it" or a few words, then the planner answers with a
+  // new set that leaves the option out for the rest of the day.
   function startReject(id) {
     var x = compute();
     var card = cardsFor(x).filter(function (c) { return c.id === id; })[0];
@@ -1106,7 +1141,7 @@
     pressTimer = setTimeout(function () {
       if (drag !== pd || pd.moved) { return; }
       drag = null;
-      if (startAdd(pd.id)) { swallowClick = true; }
+      if (startReplace(pd.id)) { swallowClick = true; }
     }, 500);
   });
   app.addEventListener("pointermove", function (e) {
@@ -1159,21 +1194,10 @@
     var el = cardEl(e);
     if (el || offCard(e)) { e.preventDefault(); }
     if (ui.sheet || ui.hold || ui.exiting) { return; }
-    if (el) { clearTimeout(pressTimer); drag = null; if (startAdd(el.getAttribute("data-id"))) { swallowClick = true; setTimeout(function () { swallowClick = false; }, 400); } }
+    if (el) { clearTimeout(pressTimer); drag = null; if (startReplace(el.getAttribute("data-id"))) { swallowClick = true; setTimeout(function () { swallowClick = false; }, 400); } }
     else if (offCard(e)) { clearTimeout(bgTimer); bgDown = null; if (startNow()) { swallowClick = true; setTimeout(function () { swallowClick = false; }, 400); } }
   });
-  var touchY = null;
-  app.addEventListener("touchstart", function (e) { touchY = e.touches.length === 1 && e.target.closest(".mid") ? e.touches[0].clientY : null; }, { passive: true });
-  app.addEventListener("touchend", function (e) {
-    if (touchY === null) { return; }
-    var dy = e.changedTouches[0].clientY - touchY;
-    touchY = null;
-    if (dy < -40) { reveal("swipe_up"); }
-  }, { passive: true });
-  app.addEventListener("wheel", function (e) { if (e.deltaY > 8 && e.target.closest(".mid")) { reveal("scroll"); } }, { passive: true });
-
   app.addEventListener("keydown", function (e) {
-    if ((e.key === "ArrowDown" || e.key === "PageDown") && cardEl(e)) { reveal("key"); }
     var el = cardEl(e);
     if (!el || ui.hold || ui.exiting || ui.sheet) { return; }
     if (e.key === "ArrowRight") { e.preventDefault(); pick(el.getAttribute("data-id"), "swipe", 0); }
@@ -1218,17 +1242,10 @@
     if (act === "pick") { pick(el.getAttribute("data-id"), "tap"); return; }
     if (act === "why") { if (ui.sheet || ui.hold || ui.exiting) { return; } ui.why = el.getAttribute("data-id"); ui.sheet = "why"; log.act("why_open", { card: ui.why }, Date.now()); render(); return; }
     if (act === "nav") { goTo(el.getAttribute("data-to")); return; }
-    if (act === "reveal") { reveal("tap"); return; }
     if (act === "rejectmore") { if (ui.reject) { ui.reject.step = "more"; render(); } return; }
     if (act === "rejectquiet") { doReject("not_feeling_it", ""); return; }
     if (act === "rejectsend") { var why = ui.draft.trim(); if (why) { doReject("more", why); } return; }
-    if (act === "addsend") {
-      var what = ui.draft.trim(), ed = ui.add;
-      if (!what || !ed) { return; }
-      ui.sheet = null; ui.add = null; ui.draft = "";
-      pick(ed.id, "tap", 0, what);
-      return;
-    }
+    if (act === "replaceone" || act === "replaceall") { doReplace(act === "replaceall"); return; }
     if (act === "nowsend") { var doing = ui.draft.trim(); if (doing) { doNow(doing); } return; }
     if (act === "aboutsheet") {
       ui.sheet = "about"; ui.menu = false; ui.screen = "today"; ui.draft = ""; ui.about = { info: null, msg: "", busy: false };
@@ -1254,9 +1271,8 @@
     }
     if (act === "closesheet") {
       if (ui.sheet === "now") { log.act("now_cancel", {}, Date.now()); ui.now = false; }
-      if (ui.sheet === "add" && ui.add) { log.act("add_cancel", { card: ui.add.id, option: ui.add.option }, Date.now()); }
       if (ui.sheet === "about") { ui.draft = ""; ui.about = null; }
-      ui.sheet = null; ui.noteSent = false; ui.reject = null; ui.add = null; ui.why = null;
+      ui.sheet = null; ui.noteSent = false; ui.reject = null; ui.replace = null; ui.why = null;
     }
     else if (act === "notesheet") { ui.sheet = "note"; ui.noteSent = false; ui.menu = false; ui.screen = "today"; }
     else if (act === "palettesheet") { ui.sheet = "palette"; ui.menu = false; ui.screen = "today"; }

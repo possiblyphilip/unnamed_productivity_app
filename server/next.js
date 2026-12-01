@@ -12,7 +12,7 @@ const SYSTEM_RULES = [
   "Write for someone who knows how to run their day: plain, short, no praise, no pep, no explaining on the card face. Broad on the first screen of a stretch, more specific once they have chosen a direction.",
   "",
   "Rules:",
-  "- Offer 3 or 4 cards on the screen, best first, then up to 3 more after them that wait out of sight until the person pushes the cards up. Use the person's own bank where it fits (source \"bank:<id>\", you may reword); invent something new (source \"invented\") when nothing in the bank fits or the day has gone stale. At least one card on each screen should be something not offered in the last few days, if you can.",
+  "- Offer 3 or 4 cards on the screen, best first, then up to 3 more after them, held in reserve to stand in when the person replaces a card. Use the person's own bank where it fits (source \"bank:<id>\", you may reword); invent something new (source \"invented\") when nothing in the bank fits or the day has gone stale. At least one card on each screen should be something not offered in the last few days, if you can.",
   "- Never offer anything on the 'picked or declined today' list, or anything already on the 'recently shown' list unless it is clearly right for now.",
   "- React to what was just picked: follow on from it, change pace, or move to something different, as a thoughtful person would.",
   "- duration_min is honest minutes start to finish. Everything must fit in the free minutes given, with the buffer left over. If a thing would not fit, give a short_version that does (the least that still counts) or leave it out.",

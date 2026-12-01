@@ -25,12 +25,10 @@
         text: "It does the same as tapping it. On a keyboard, use the right arrow." },
       { title: "Swipe a card left", keys: ["g:swipe_left", "a:rejectmore", "a:rejectquiet", "a:rejectsend"],
         text: "Turn it down. It asks whether you can say more or are just not feeling it. Either answer helps it choose better next time, and a replacement comes. On a keyboard, use the left arrow." },
-      { title: "Press and hold a card", keys: ["g:long_press", "a:addsend"],
-        text: "Doing something else? Type what you are actually doing. It is added as an option of its own and the card stays as it was. Categories cannot be held." },
+      { title: "Press and hold a card", keys: ["g:long_press", "a:replaceone", "a:replaceall"],
+        text: "Swap it for something else. You can replace just that card or all of them. Categories cannot be held." },
       { title: "The i on a card", keys: ["a:why"],
         text: "Shows why the card is here: what it is toward, what it does for you, how long it takes, and anything it learned from your past picks." },
-      { title: "Show more cards", keys: ["g:reveal"],
-        text: "Swipe up, scroll, or press the down arrow to see the rest of the set." },
       { title: "Go back", keys: ["g:back"],
         text: "Inside a category, tap the empty background to go back out." },
       { title: "Press and hold the background", keys: ["g:long_press_bg", "g:now", "a:nowsend"],
@@ -75,8 +73,7 @@
   var skip = {
     "g:nav": "moving between screens inside the planner is not something a person does on purpose",
     "g:now_cancel": "closing the right-now sheet",
-    "g:add_cancel": "closing the add sheet",
-    "g:add_pick": "the result of adding an option, described under press and hold",
+    "g:replace": "the result of replacing cards, described under press and hold",
     "g:reject_reason": "the result of turning a card down, described under swipe left",
     "a:closesheet": "closes any sheet",
     "a:retrynext": "the Try again button when a screen could not be written",
@@ -85,8 +82,7 @@
     "a:hidetest": "the test strip (#test only)",
     "a:drawer": "the test strip (#test only)",
     "a:clearhistory": "the test strip (#test only)",
-    "a:nav": "a handler in app.js that no button uses",
-    "a:reveal": "a handler in app.js that no button uses (revealing is covered by the swipe-up gesture)"
+    "a:nav": "a handler in app.js that no button uses"
   };
 
   return { sections: sections, skip: skip };
