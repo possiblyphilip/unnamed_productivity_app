@@ -318,3 +318,23 @@ test("a calendar event with no usable start and end is skipped, not an error", a
   assert.equal(r.status, 200);
   assert.match(llm.calls[0].prompt, /"free_minutes_now":60/);
 });
+
+test("wording: fragments lose a trailing full stop, sentences gain one", () => {
+  assert.equal(S.frag("Go to the gym."), "Go to the gym");
+  assert.equal(S.frag("Go to the gym"), "Go to the gym");
+  assert.equal(S.frag("Wait..."), "Wait...");
+  assert.equal(S.frag("Call at 9 a.m."), "Call at 9 a.m.");
+  assert.equal(S.sent("It is a good moment"), "It is a good moment.");
+  assert.equal(S.sent("Is it a good moment?"), "Is it a good moment?");
+  assert.equal(S.sent(""), "");
+});
+
+test("wording: a model card is cleaned to the rule", async () => {
+  const { r } = await run(screen([card({ text: "Do a thing.", label: "Thing.", steps: ["One step."], why: "It is a good moment", lens_note: "Waxing moon" })]));
+  const c = r.body.cards[root(r).cards[0]];
+  assert.equal(c.text, "Do a thing");
+  assert.equal(c.label, "Thing");
+  assert.deepEqual(c.steps, ["One step"]);
+  assert.equal(c.why, "It is a good moment.");
+  assert.equal(c.lens_note, "Waxing moon.");
+});

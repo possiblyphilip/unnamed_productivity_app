@@ -436,3 +436,12 @@ Recorded so the wider idea stays in the repo, and out of this demo. Connectors f
 - Accounts and sync across phones.
 - A bring-your-own-key model that phrases the step and the drafted reply, under the privacy limit above. It does not invent a second plan.
 - Her real phase lengths, her real food cards, and her real week, swapped in for the sample morning.
+
+## Punctuation
+
+One rule for every piece of text in the app: a full sentence ends with punctuation, and anything else does not.
+
+- Fragments have no end punctuation: card faces, labels, steps, screen titles, the top band's second line, the names of things in the menu and on the Help screen, and input placeholders. "Go to the gym" and "Until 9:30a" are fragments.
+- Sentences end with a full stop, question mark or exclamation mark: the reason a card is here, the lens note, the line under each field, Help text, and messages. "It is calculated." is a sentence.
+- A line that is both ("On \u00b7 It is calculated.") joins the two with a middle dot, so the fragment keeps no full stop.
+- The server enforces it on model-written text (`frag` and `sent` in `server/screen.js`), and `node tools/check-punctuation.js` checks the written strings.

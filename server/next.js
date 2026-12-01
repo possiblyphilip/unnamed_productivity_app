@@ -20,6 +20,7 @@ const SYSTEM_RULES = [
   "- Lenses are creative constraints, not predictions. When a lens shaped a card, say so plainly in lens_note (for example: Waxing moon, so something that starts a thing). Leave lens_note out when no lens shaped it.",
   "- why is one plain sentence on why this card now, shown only if they ask.",
   "- next: for each card, write the screen that should follow if they pick it, as if the pick has been done and its duration has passed. Do not include the picked card again.",
+  "- Punctuation: text, label, steps and short_version.text are fragments, so no full stop at the end. why and lens_note are full sentences, so they end with a full stop.",
   "- Output JSON only, in the given schema.",
   "",
   "About what you are given:",

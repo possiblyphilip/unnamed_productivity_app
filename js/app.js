@@ -25,7 +25,7 @@
     ["Astrology", [["birthday", "Birthday"], ["zodiac", "Moon sign and season"], ["sign", "Your sign and the moon"]]]
   ];
   var LENS_IDS = { sleep: true, moon: true, cycle: true, zodiac: true, sign: true };
-  var LENS_NOTE = { sleep: "Choose last night's sleep to show it.", cycle: "Choose a day to show it.", moon: "Calculated.", zodiac: "Calculated.", sign: "Your Sun sign against today's moon sign." };
+  var LENS_NOTE = { sleep: "Choose last night's sleep to show it.", cycle: "Choose a day to show it.", moon: "It is calculated.", zodiac: "It is calculated.", sign: "Compares your Sun sign with today's moon sign." };
   var DAY_MODES = [["sick", "Sick"], ["travel", "Travelling"], ["big", "Big day"], ["rough", "Rough day"]];
   var DOWS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   var STOPS = [["8:10a", 490], ["11:40a", 700], ["12:40p", 760], ["2:10p", 850], ["6:10p", 1090], ["8:30p", 1230]];
@@ -416,16 +416,16 @@
     var v = x.view, title, sub;
     if (S.dayMode) {
       title = "Quiet day";
-      sub = "Day mode: " + S.dayMode.label.toLowerCase() + ". Ends at midnight.";
+      sub = "Day mode: " + S.dayMode.label.toLowerCase() + " \u00b7 Ends at midnight";
     } else {
       title = v.node ? v.node.title : "Today";
       var a = S.activity;
       if (a && x.m < a.until) {
         title = a.label;
-        sub = (a.steps ? a.steps.join(", ") + ". " : "") + "Until " + Model.clock(a.until) + ".";
+        sub = (a.steps ? a.steps.join(", ") + " \u00b7 " : "") + "Until " + Model.clock(a.until);
       }
-      else if (a) { sub = "Last selection: " + a.label + "."; }
-      else { sub = v.id === bundle.root ? "Start of day." : ""; }
+      else if (a) { sub = "Last selection: " + a.label; }
+      else { sub = v.id === bundle.root ? "Start of day" : ""; }
     }
     return '<header class="top"><div class="row">' + hamburger() + '<h1' + (ui.titleNew ? ' class="new"' : '') + '>' + esc(title) + '</h1>' +
       '</div>' +
@@ -587,7 +587,7 @@
     var t = card.tags || {}, rows = [];
     // A model-written card carries its own reason and the lens that shaped it.
     if (modelOn() && M.bundle) {
-      rows.push(["Why", card.why || "No reason given."]);
+      rows.push(["Why", card.why || "No reason given"]);
       if (card.lens_note) { rows.push(["Lens", card.lens_note]); }
       if (card.duration_min) { rows.push(["Takes", "about " + card.duration_min + " min"]); }
       rows.push(["From", t.novel ? "A new idea" : "Your option bank"]);
@@ -616,7 +616,7 @@
       rows.push(["Lenses", (lensShift < 0 ? "Moved up" : "Moved down") + " for " + chips.join(" \u00b7 ") + ", from what you have chosen in states like these."]);
     } else if (chips.length) {
       rows.push(["Lenses", "Not enough history yet for " + chips.join(" \u00b7 ") + " to change where this sits."]);
-    } else { rows.push(["Lenses", "None switched on."]); }
+    } else { rows.push(["Lenses", "None switched on"]); }
     var past = (taste.slices && taste.slices[slice] && taste.slices[slice][card.option]) != null ? taste.slices[slice][card.option] : (taste.any || {})[card.option];
     if (past && Math.abs(past) >= 0.1) { rows.push(["Your picks", past < 0 ? "You have chosen this at this time of day, so it sits higher." : "You have turned this down or passed it over at this time of day, so it sits lower."]); }
     return "<h2>\u201c" + esc(card.text) + "\u201d</h2>" + rows.map(function (r) {
@@ -632,7 +632,7 @@
       body = "<h2>Tell it something</h2>" +
         (ui.noteSent
           ? '<p style="margin:0">Got it.</p>' + (Sync.enabled() ? "" : '<p class="note-line" style="color:var(--hatch)">Test build: saved on this device only. No planner is connected yet.</p>')
-          : '<textarea id="note" maxlength="1000" placeholder="What is off, or what you are about to do instead.">' + esc(ui.draft) + '</textarea>' +
+          : '<textarea id="note" maxlength="1000" placeholder="What is off, or what you are about to do instead">' + esc(ui.draft) + '</textarea>' +
             '<div class="actions"><button class="pill" data-act="sendnote">Send</button><span class="count" id="count">' + ui.draft.length + " / 1000</span></div>");
     } else if (ui.sheet === "about") {
       var ab = ui.about || {}, info = ab.info;
@@ -645,7 +645,7 @@
     } else if (ui.sheet === "reject" && ui.reject) {
       body = "<h2>\u201c" + esc(ui.reject.text) + "\u201d</h2>" +
         (ui.reject.step === "more"
-          ? '<p class="ask">What about it isn\'t working?</p><textarea id="note" maxlength="1000" placeholder="Anything at all.">' + esc(ui.draft) + '</textarea>' +
+          ? '<p class="ask">What about it isn\'t working?</p><textarea id="note" maxlength="1000" placeholder="Anything at all">' + esc(ui.draft) + '</textarea>' +
             '<div class="actions"><button class="pill" data-act="rejectsend">Send</button><span class="count" id="count">' + ui.draft.length + " / 1000</span></div>"
           : '<p class="ask">Can you tell me more about that, or are you just not feeling it?</p>' +
             '<button class="row-btn" data-act="rejectmore">I can tell you more</button><button class="row-btn" data-act="rejectquiet">Just not feeling it</button>');
@@ -778,7 +778,7 @@
     } else if (LENS_IDS[id]) {
       var needsBirth = id === "sign" && !hasSign();
       on = lenses[id].enabled && !needsBirth;
-      detail = needsBirth ? "Add your birthday first." : (on ? "On. " : "Off. ") + LENS_NOTE[id];
+      detail = needsBirth ? "Add your birthday first." : (on ? "On" : "Off") + " \u00b7 " + LENS_NOTE[id];
       act = needsBirth ? "" : "lens";
       attrs = ' data-lens="' + id + '"' + (needsBirth ? " disabled" : "");
       var control = "";

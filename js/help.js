@@ -22,7 +22,7 @@
       { title: "Tap a card", keys: ["g:tap", "a:pick"],
         text: "Choose it. If it is a category (such as Eat or Move), it opens the options inside. Otherwise it counts as what you are doing next, and the next set appears." },
       { title: "Swipe a card right", keys: ["g:swipe_right"],
-        text: "The same as tapping it. On a keyboard, use the right arrow." },
+        text: "It does the same as tapping it. On a keyboard, use the right arrow." },
       { title: "Swipe a card left", keys: ["g:swipe_left", "a:rejectmore", "a:rejectquiet", "a:rejectsend"],
         text: "Turn it down. It asks whether you can say more or are just not feeling it. Either answer helps it choose better next time, and a replacement comes. On a keyboard, use the left arrow." },
       { title: "Press and hold a card", keys: ["g:long_press", "a:addsend"],
@@ -38,23 +38,23 @@
     ] },
     { title: "The strip at the bottom", items: [
       { title: "Chips", keys: ["a:stats"],
-        text: "Small labels for what is next on your calendar, the weather, and the lenses that are on. Tap one to open Stats at that part." }
+        text: "These are small labels for what is next on your calendar, the weather, and the lenses that are on. Tap one to open Stats at that part." }
     ] },
     { title: "Lenses", intro: "Lenses are facts about today that the app notes with every choice you make. Over time it learns which ones matter for you and leans on them. Each can be switched on or off under Integrations.", items: [
-      { title: "Sleep", keys: ["l:sleep"], text: "Last night's sleep. You choose about 5, 7 or 9 hours on the Integrations screen." },
-      { title: "Cycle", keys: ["l:cycle"], text: "Where you are in your cycle, if you choose to set a day. It only shows once you have set one." },
-      { title: "Moon", keys: ["l:moon"], text: "Today's moon phase. It is calculated." },
-      { title: "Moon sign and season", keys: ["l:zodiac"], text: "The moon's sign today and the sun's current season. It is calculated." },
-      { title: "Your sign and the moon", keys: ["l:sign"], text: "Your own Sun sign against today's moon sign. It needs your birthday and is off until you switch it on." }
+      { title: "Sleep", keys: ["l:sleep"], text: "Shows last night's sleep. You choose about 5, 7 or 9 hours on the Integrations screen." },
+      { title: "Cycle", keys: ["l:cycle"], text: "Shows where you are in your cycle, if you choose to set a day. It only shows once you have set one." },
+      { title: "Moon", keys: ["l:moon"], text: "Shows today's moon phase. It is calculated." },
+      { title: "Moon sign and season", keys: ["l:zodiac"], text: "Shows the moon's sign today and the sun's current season. It is calculated." },
+      { title: "Your sign and the moon", keys: ["l:sign"], text: "Compares your own Sun sign with today's moon sign. It needs your birthday and is off until you switch it on." }
     ] },
     { title: "The menu", intro: "Open it with the three lines at the top left.", items: [
-      { title: "Today", keys: ["m:today", "a:navmenu", "a:screen"], text: "Back to the cards." },
-      { title: "Stats", keys: ["m:stats"], text: "The numbers behind the chips: your day, body and sky." },
+      { title: "Today", keys: ["m:today", "a:navmenu", "a:screen"], text: "Goes back to the cards." },
+      { title: "Stats", keys: ["m:stats"], text: "Shows the numbers behind the chips: your day, body and sky." },
       { title: "Integrations", keys: ["m:integrations", "a:calconnect", "a:caldisconnect", "a:calmode", "a:locate", "a:lens"],
         text: "Connect Google Calendar, share your location for weather, switch lenses on or off, and set your birthday, sleep, cycle day and energy for today. Tap a calendar to change how it is used." },
       { title: "Install help", keys: ["m:install", "a:rediag"], text: "Checks whether the app can be added to your home screen so it opens without the address bar, and says what is missing." },
-      { title: "Install app, Full screen", keys: ["a:install", "a:fullscreen"], text: "Shown only where your browser allows them. Install adds the app to your home screen. Full screen hides the browser bars." },
-      { title: "Help", keys: ["m:help"], text: "This screen." },
+      { title: "Install app, Full screen", keys: ["a:install", "a:fullscreen"], text: "These are shown only where your browser allows them. Install adds the app to your home screen. Full screen hides the browser bars." },
+      { title: "Help", keys: ["m:help"], text: "This is the screen you are reading." },
       { title: "Colors", keys: ["a:palettesheet", "a:palette"], text: "Choose a color scheme." },
       { title: "Tell it something", keys: ["a:notesheet", "a:sendnote"], text: "Write a note about what is off or what you are about to do. The next screens take it into account." },
       { title: "About me", keys: ["a:aboutsheet", "a:aboutsave", "a:aboutreplace", "a:aboutfile"],

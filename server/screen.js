@@ -26,6 +26,11 @@ function clean(v, max) {
   const s = v.replace(/<[^>]*>/g, " ").replace(/[\u0000-\u001f\u007f<>]/g, " ").replace(/\s+/g, " ").trim();
   return s.length > max ? s.slice(0, max).trim() : s;
 }
+// Wording rule (SPEC.md, "Punctuation"): a full sentence ends with punctuation, anything else does not.
+// frag() is for card faces, labels, steps and titles: it drops a single trailing full stop (not an ellipsis, not an
+// abbreviation such as "a.m."). sent() is for why and lens_note: it adds a full stop when the text has no ending mark.
+const frag = (s) => (/[^.]\.$/.test(s) && !/\b[a-z]{1,2}\.[a-z]{1,2}\.$/i.test(s) ? s.slice(0, -1).trim() : s);
+const sent = (s) => (s && !/[.!?\u2026]["\u201d')]?$/.test(s) ? s + "." : s);
 const norm = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9 ]/g, "").replace(/\s+/g, " ").trim();
 const flagged = (s) => (String(s || "").match(HEALTH) || []).map((x) => x.toLowerCase());
 
@@ -54,7 +59,7 @@ function fit(card, free, buffer) {
 // One raw card from the model. Returns { card } or { problem }.
 function cleanCard(raw, ctx, free, buffer) {
   if (!raw || typeof raw !== "object") { return { problem: "card is not an object" }; }
-  const label = clean(raw.label, LIMITS.label), text = clean(raw.text, LIMITS.text);
+  const label = frag(clean(raw.label, LIMITS.label)), text = frag(clean(raw.text, LIMITS.text));
   const name = label || text.slice(0, 30) || "(unnamed)";
   if (!text || !label) { return { problem: name + ": missing text or label" }; }
   const dur = Math.round(Number(raw.duration_min));
@@ -73,11 +78,11 @@ function cleanCard(raw, ctx, free, buffer) {
   if (ctx.banned.has(norm(label)) || (option && ctx.banned.has("bank:" + option))) { return { problem: name + ": already picked or declined today" }; }
   if (ctx.seen.has(norm(label)) || (option && ctx.seen.has("bank:" + option))) { return { problem: name + ": repeated on this screen" }; }
 
-  const steps = (Array.isArray(raw.steps) ? raw.steps : []).slice(0, LIMITS.steps).map((s) => clean(s, LIMITS.step)).filter(Boolean);
-  const why = clean(raw.why, LIMITS.why) || null, lensNote = clean(raw.lens_note, LIMITS.lens_note) || null;
+  const steps = (Array.isArray(raw.steps) ? raw.steps : []).slice(0, LIMITS.steps).map((s) => frag(clean(s, LIMITS.step))).filter(Boolean);
+  const why = sent(clean(raw.why, LIMITS.why)) || null, lensNote = sent(clean(raw.lens_note, LIMITS.lens_note)) || null;
   let sv = null;
   if (raw.short_version && typeof raw.short_version === "object") {
-    const st = clean(raw.short_version.text, LIMITS.text), sd = Math.round(Number(raw.short_version.duration_min));
+    const st = frag(clean(raw.short_version.text, LIMITS.text)), sd = Math.round(Number(raw.short_version.duration_min));
     if (st && sd >= LIMITS.minDur && sd < dur) { sv = { text: st, duration_min: sd }; }
   }
 
@@ -125,9 +130,9 @@ function build(raw, ctx) {
     }
     const nodeId = sid([ctx.day, path, String(nowMin)]);
     const node = {
-      id: nodeId, title: clean(rs.title, LIMITS.title) || (f.during ? "During" : "Now"),
+      id: nodeId, title: frag(clean(rs.title, LIMITS.title)) || (f.during ? "During" : "Now"),
       window: [hhmm(nowMin), hhmm(Math.min(f.until, nowMin + LIMITS.windowMin))],
-      cards: [], quiet: clean(rs.quiet, LIMITS.text) || null, show: 0, children: { expired: null }, facts: []
+      cards: [], quiet: frag(clean(rs.quiet, LIMITS.text)) || null, show: 0, children: { expired: null }, facts: []
     };
     nodes[nodeId] = node;
     for (const k of kept) {
@@ -231,4 +236,4 @@ function bannedToday(req) {
   return s;
 }
 
-module.exports = { cleanNotes, NOTE_MAX, build, cleanRequest, bannedToday, freeMinutes, fit, clean, norm, flagged, mins, hhmm, KINDS, LIMITS };
+module.exports = { cleanNotes, NOTE_MAX, build, cleanRequest, bannedToday, freeMinutes, fit, clean, frag, sent, norm, flagged, mins, hhmm, KINDS, LIMITS };
