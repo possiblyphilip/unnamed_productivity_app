@@ -93,6 +93,7 @@ All calls carry the bearer token. Everything is under `/v1`.
 | Call | Purpose |
 |---|---|
 | `GET /me` | user, active bank version, calendar status, `profile_version` |
+| `PUT /tz` | the person's time zone (an IANA name), sent by the phone when it changes. Sets `tz` on `PROFILE`, which decides "today" for the calendar and the time the model is told. Invalid names are refused |
 | `PUT /bank` | the UI's "Load my option bank" also posts here. Stored as a new version and made active. The previous version is kept so it can be switched back |
 | `GET /bank` | the active bank (replaces `private/bank.json` and `cc.mybank`) |
 | `POST /log` | batch of impressions, idempotent. May trigger a learner recompute |

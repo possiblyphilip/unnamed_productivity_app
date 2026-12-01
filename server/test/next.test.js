@@ -252,7 +252,7 @@ test("an oversized transcript is cut to the prompt limit", async () => {
 
 async function routeWith(deps, setup) {
   const s = new Map();
-  const store = { async get(pk, sk) { return s.get(pk + "|" + sk) || null; }, async put(i) { s.set(i.pk + "|" + i.sk, i); }, async query(pk, p) { return [...s.values()].filter((i) => i.pk === pk && i.sk.startsWith(p)); }, async bumpVersion() { s.bumps = (s.bumps || 0) + 1; } };
+  const store = { async get(pk, sk) { return s.get(pk + "|" + sk) || null; }, async put(i) { s.set(i.pk + "|" + i.sk, i); }, async query(pk, p) { return [...s.values()].filter((i) => i.pk === pk && i.sk.startsWith(p)); }, async bumpVersion() { s.bumps = (s.bumps || 0) + 1; }, async update(pk, sk, f) { const k = pk + "|" + sk; s.set(k, Object.assign({}, s.get(k), f)); } };
   await store.put({ pk: "USER#kyra", sk: "PROFILE", name: "kyra", bank_version: 1, tz: "America/Los_Angeles" });
   await store.put({ pk: "USER#kyra", sk: "BANK#00000001", version: 1, bank });
   await store.put({ pk: "DEVICE#" + hash(TOKEN), sk: "DEVICE", user: "kyra" });
@@ -292,6 +292,18 @@ test("PUT /v1/intake adds to what is stored under a dated divider, replace: true
   // Replace starts over.
   assert.equal((await call("PUT", "/v1/intake", { text: "fresh", replace: true })).statusCode, 200);
   assert.equal((await store.get("USER#kyra", "INTAKE")).text, "fresh");
+});
+
+test("PUT /v1/tz keeps a real time zone name on the profile and refuses anything else", async () => {
+  const llm = llmOf(screen([card()]));
+  const { call, store } = await routeWith({ llm, log: silent });
+  assert.equal((await call("PUT", "/v1/tz", { tz: "Pacific/Auckland" })).statusCode, 200);
+  assert.equal((await store.get("USER#kyra", "PROFILE")).tz, "Pacific/Auckland");
+  for (const bad of [undefined, "", "Mars/Base", 5, "x".repeat(65), { tz: "Europe/Paris" }]) {
+    assert.equal((await call("PUT", "/v1/tz", { tz: bad })).statusCode, 400, JSON.stringify(bad));
+  }
+  assert.equal((await store.get("USER#kyra", "PROFILE")).tz, "Pacific/Auckland", "a refused value changes nothing");
+  assert.equal((await store.get("USER#kyra", "PROFILE")).bank_version, 1, "other profile fields are untouched");
 });
 
 test("POST /v1/notes is idempotent, validated, bumps the profile version, and /v1/next reads the last 14 days only", async () => {

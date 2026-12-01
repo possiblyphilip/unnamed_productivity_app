@@ -12,7 +12,7 @@
   // A refresh starts the day from scratch. Kept: the Google Calendar sign-in, the settings on the Integrations
   // screen, the impression log (a record of what was shown and done, which must outlive a refresh), the options the
   // person added and the queue of them not yet sent, and the server link (device token and upload marks, see sync.js). Anything Sync stores under cc. must be listed here.
-  var KEEP = { "cc.gcal": 1, "cc.lenses": 1, "cc.profile": 1, "cc.you": 1, "cc.log": 1, "cc.mybank": 1, "cc.sync": 1, "cc.syncmark": 1, "cc.calstatus": 1, "cc.added": 1, "cc.addedq": 1, "cc.snooze.cal": 1, "cc.snooze.about": 1, "cc.snooze.loc": 1 };
+  var KEEP = { "cc.gcal": 1, "cc.lenses": 1, "cc.profile": 1, "cc.you": 1, "cc.log": 1, "cc.mybank": 1, "cc.sync": 1, "cc.syncmark": 1, "cc.calstatus": 1, "cc.added": 1, "cc.addedq": 1, "cc.snooze.cal": 1, "cc.snooze.about": 1, "cc.snooze.loc": 1, "cc.tzsent": 1 };
   try {
     Object.keys(localStorage).forEach(function (k) { if (k.indexOf("cc.") === 0 && !KEEP[k]) { localStorage.removeItem(k); } });
   } catch (e) { /* storage blocked */ }
@@ -1398,13 +1398,13 @@
   });
 
   // ---- start ----
-  Sync.addedFlush(); Sync.notesFlush(); applyAdded(); mergeServerAdded();
+  Sync.addedFlush(); Sync.notesFlush(); Sync.tzSend(); applyAdded(); mergeServerAdded();
   if (Sync.takeSetupLink()) { test.live = true; }
   var calResult = Sync.takeCalendarResult();
   if (calResult === "connected") { test.live = true; } else if (calResult) { ui.calMsg = "Calendar connection stopped."; }
   document.addEventListener("visibilitychange", function () {
     if (document.visibilityState === "hidden") { save("cc.log", log.all()); Sync.uploadLog(log.all(), true); }
-    else if (Sync.enabled()) { loadCal(); checkAbout(); Sync.addedFlush(); Sync.notesFlush(); mergeServerAdded(); refreshBank(); }
+    else if (Sync.enabled()) { loadCal(); checkAbout(); Sync.tzSend(); Sync.addedFlush(); Sync.notesFlush(); mergeServerAdded(); refreshBank(); }
   });
   var tokenMsg = Ctx.calendar.takeRedirectToken();
   if (tokenMsg === "") { test.live = true; } else if (tokenMsg) { ui.calMsg = tokenMsg; }

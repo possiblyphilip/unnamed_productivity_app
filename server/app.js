@@ -86,6 +86,17 @@ function makeHandler(deps) {
         bank_version: p.bank_version || null, calendar: cal ? cal.status : "none"
       });
     },
+    // The person's time zone, sent by the phone. It decides what "today" is for the calendar and what time the model is told.
+    // Only a real IANA zone name is kept; anything else is refused and the earlier value stays.
+    "PUT /v1/tz": async (user, body) => {
+      const tz = body && body.tz;
+      let ok = typeof tz === "string" && tz.length > 0 && tz.length <= 64;
+      if (ok) { try { new Intl.DateTimeFormat("en-US", { timeZone: tz }); } catch (e) { ok = false; } }
+      if (!ok) { return json(400, { error: "tz must be a time zone name such as America/Los_Angeles" }); }
+      if (!(await store.get("USER#" + user, "PROFILE"))) { return json(404, { error: "no such user" }); }
+      await store.update("USER#" + user, "PROFILE", { tz });
+      return json(200, { tz });
+    },
     // The option bank, one version per upload. The previous version is kept so it can be switched back.
     "PUT /v1/bank": async (user, body) => {
       const err = validateBank(body && body.bank);

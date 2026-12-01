@@ -141,6 +141,17 @@
     ]);
   }
 
+  // ---- time zone ----
+  // The server needs the person's time zone to know what "today" is for their calendar and what time to tell the
+  // model. Sent when it changes (and again if the last send did not get through); the last one sent is kept.
+  var TZK = "cc.tzsent";
+  function tzSend() {
+    if (!enabled()) { return Promise.resolve(); }
+    var tz = ""; try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) { /* no Intl */ }
+    if (!tz || load(TZK, "") === tz) { return Promise.resolve(); }
+    return call("PUT", "/v1/tz", { tz: tz }).then(function () { save(TZK, tz); }, function () { /* tried again next time */ });
+  }
+
   // ---- calendar ----
   function loadCalendar() {
     return call("GET", "/v1/calendar").then(function (r) { setStatus(r.status); cal.last = r.last_sync; return r; });
@@ -180,7 +191,7 @@
   root.Sync = {
     enabled: enabled, takeSetupLink: takeSetupLink, takeCalendarResult: takeCalendarResult,
     uploadLog: uploadLog, uploadSoon: uploadSoon, addedSend: addedSend, addedFlush: addedFlush, addedList: addedList,
-    noteSend: noteSend, notesFlush: notesFlush, notesPending: notesPending, nextScreen: nextScreen, intakeGet: intakeGet, intakePut: intakePut,
+    noteSend: noteSend, tzSend: tzSend, notesFlush: notesFlush, notesPending: notesPending, nextScreen: nextScreen, intakeGet: intakeGet, intakePut: intakePut,
     calendar: { load: loadCalendar, connect: connectCalendar, disconnect: disconnectCalendar, status: function () { return cal.status; } },
     profileVersion: profileVersion,
     bankGet: bankGet, bankPut: bankPut, bankSaved: bankSaved, bankPending: bankPending, bankVersion: bankVersion, bankServerVersion: bankServerVersion
