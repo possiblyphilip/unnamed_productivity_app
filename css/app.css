@@ -105,6 +105,7 @@ button.card:focus-visible, .pill:focus-visible, .row-btn:focus-visible, .integ:f
 .integ[disabled] { cursor: default; }
 .only-pill { background: var(--card); color: var(--card-ink); margin-top: 4px; }
 .integ-extra { margin: -2px 0 10px 8px; }
+.help-intro { margin: 0 4px 8px; font-size: 0.92rem; line-height: 1.35; color: var(--soft); }
 .integ-extra .quiet { color: var(--ink); text-decoration: underline; padding-left: 8px; }
 
 .testbar { position: absolute; top: 92px; bottom: 64px; right: 0; width: 46px; z-index: 10; background-color: var(--hatch-bg); background-image: repeating-linear-gradient(45deg, transparent 0 5px, var(--hatch) 5px 6px), repeating-linear-gradient(-45deg, transparent 0 5px, var(--hatch) 5px 6px); border-left: 1px solid var(--hatch); display: flex; flex-direction: column; align-items: center; justify-content: space-evenly; padding: 6px 0; }

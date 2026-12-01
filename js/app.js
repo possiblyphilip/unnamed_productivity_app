@@ -12,7 +12,7 @@
   // A refresh starts the day from scratch. Kept: the Google Calendar sign-in, the settings on the Integrations
   // screen, the impression log (a record of what was shown and done, which must outlive a refresh), the options the
   // person added and the queue of them not yet sent, and the server link (device token and upload marks, see sync.js). Anything Sync stores under cc. must be listed here.
-  var KEEP = { "cc.gcal": 1, "cc.lenses": 1, "cc.profile": 1, "cc.you": 1, "cc.log": 1, "cc.mybank": 1, "cc.sync": 1, "cc.syncmark": 1, "cc.calstatus": 1, "cc.added": 1, "cc.addedq": 1 };
+  var KEEP = { "cc.gcal": 1, "cc.lenses": 1, "cc.profile": 1, "cc.you": 1, "cc.log": 1, "cc.mybank": 1, "cc.sync": 1, "cc.syncmark": 1, "cc.calstatus": 1, "cc.added": 1, "cc.addedq": 1, "cc.snooze.cal": 1, "cc.snooze.about": 1 };
   try {
     Object.keys(localStorage).forEach(function (k) { if (k.indexOf("cc.") === 0 && !KEEP[k]) { localStorage.removeItem(k); } });
   } catch (e) { /* storage blocked */ }
@@ -705,7 +705,7 @@
     };
     return '<button type="button" class="scrim" data-act="navmenu" aria-label="Close menu"></button>' +
       '<nav class="menu" aria-label="Menu"><button type="button" class="hamburger" data-act="navmenu" aria-label="Close menu"><span></span><span></span><span></span></button>' +
-      '<p class="horizon">Unconscious</p>' + item("today", "Today") + item("stats", "Stats") + item("integrations", "Integrations") + item("install", "Install help") +
+      '<p class="horizon">Unconscious</p>' + item("today", "Today") + item("stats", "Stats") + item("integrations", "Integrations") + item("help", "Help") + item("install", "Install help") +
       '<button type="button" class="item" data-act="palettesheet">Colors</button>' +
       '<button type="button" class="item" data-act="notesheet">Tell it something</button>' +
       (Sync.enabled() ? '<button type="button" class="item" data-act="aboutsheet">About me</button>' : "") +
@@ -837,6 +837,18 @@
       '<div class="screen"><section class="integ-group">' + rows + '<button type="button" class="pill only-pill" data-act="rediag">Check again</button></section></div>';
   }
 
+  // The Help screen. Its text and the list of what it must cover live in js/help.js; tools/check-help.js keeps the
+  // two in step with this file.
+  function helpHtml() {
+    var groups = Help.sections.map(function (g) {
+      return '<section class="integ-group"><h2>' + esc(g.title) + "</h2>" + (g.intro ? '<p class="help-intro">' + esc(g.intro) + "</p>" : "") +
+        g.items.map(function (it) { return '<div class="integ"><span class="name">' + esc(it.title) + '</span><span class="detail">' + esc(it.text) + "</span></div>"; }).join("") + "</section>";
+    }).join("");
+    return '<header class="top"><div class="row">' + hamburger() + "<h1>Help</h1></div>" +
+      '<p class="sub">What you can do with the cards, the strip at the bottom, the lenses and the menu.</p></header>' +
+      '<div class="screen">' + groups + "</div>";
+  }
+
   function integrationsHtml() {
     var groups = INTEGRATIONS.map(function (g) {
       return '<section class="integ-group"><h2>' + esc(g[0]) + "</h2>" + g[1].map(function (r) { return integrationRow(r[0], r[1]); }).join("") + "</section>";
@@ -873,6 +885,8 @@
       html = integrationsHtml();
     } else if (ui.screen === "install") {
       html = installHtml();
+    } else if (ui.screen === "help") {
+      html = helpHtml();
     } else if (ui.screen === "stats") {
       var sx = compute();
       sx.shown = [];
