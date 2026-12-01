@@ -128,12 +128,15 @@ function makeNext(deps) {
     const p = buildPrompt(req, bank, { intake, notes: allNotes, tz });
     const ctx = { day: req.day, nowMin: S.mins(req.now), calendar: req.context.calendar, buffer: req.buffer, bank: p.byId, banned: S.bannedToday(req) };
 
-    let prompt = p.prompt, usageIn = 0, usageOut = 0, attempts = 0, last = [];
+    let prompt = p.prompt, usageIn = 0, usageOut = 0, attempts = 0, last = [], finish = null;
+    // Rejection reasons for the log: the text after "<card name>: " only, so no card content is logged.
+    const kinds = (ps) => ps.slice(0, 6).map((x) => String(x).replace(/^.*?: /, "").replace(/\(.*$/, "").slice(0, 60));
     for (attempts = 1; attempts <= 2; attempts++) {
       let r;
       try { r = await deps.llm({ system: p.system, prompt, schema: SCHEMA, maxTokens: 6000 }); }
       catch (e) { log({ evt: "next", ok: false, attempts, error: String(e.message || e).slice(0, 80) }); return { status: 502, body: { error: "model_unavailable" } }; }
       usageIn += r.usage ? r.usage.in : 0; usageOut += r.usage ? r.usage.out : 0;
+      finish = r.finish || null;
       const raw = parse(r.text);
       if (!raw) { last = ["the reply was not valid JSON"]; }
       else {
@@ -146,7 +149,7 @@ function makeNext(deps) {
       }
       prompt = p.prompt + "\n\nYour previous screen was rejected. Reasons:\n- " + last.slice(0, 10).join("\n- ") + "\nWrite a new screen that fixes these.";
     }
-    log({ evt: "next", ok: false, attempts: 2, tokens_in: usageIn, tokens_out: usageOut, dropped: last.length });
+    log({ evt: "next", ok: false, attempts: 2, tokens_in: usageIn, tokens_out: usageOut, dropped: last.length, finish, reasons: kinds(last) });
     return { status: 502, body: { error: "no_valid_screen" } };
   };
 }
