@@ -441,7 +441,40 @@
     if (!node || node.children.back || node.type === "during_event" || !node.cards.length) { return ""; }
     var h = Math.floor(x.m / 60);
     var word = h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : h < 22 ? "Good evening" : "Hello";
-    return '<h2 class="greeting">' + word + "</h2>";
+    return '<h2 class="greeting">' + word + "</h2>" + setupPromptHtml();
+  }
+
+  // ---- asking for what is missing ----
+  // A signed-in person with no calendar connected, or nothing stored under About me, is asked once at the top of
+  // the first screen of a block. One ask at a time, calendar first. "Not now" quiets it for three days; connecting
+  // or saving removes it for good. Nothing is asked until the server has said what is missing, so it never flashes.
+  var SNOOZE_MS = 3 * 24 * 3600 * 1000;
+  var aboutStored = null; // null until the server has answered; then true or false
+  function snoozed(what) { return Date.now() < load("cc.snooze." + what, 0); }
+  function missingWhat() {
+    if (!Sync.enabled()) { return null; }
+    if (ui.calChecked && Sync.calendar.status() !== "ok" && !snoozed("cal")) { return "cal"; }
+    if (aboutStored === false && !snoozed("about")) { return "about"; }
+    return null;
+  }
+  function setupPromptHtml() {
+    var what = missingWhat();
+    if (!what) { return ""; }
+    var text, act, label;
+    if (what === "cal") {
+      var renew = Sync.calendar.status() === "needs_reconnect";
+      text = renew ? "Your calendar sign-in has run out. Reconnect it so suggestions keep working around your day." : "Connect your calendar so suggestions work around what is already planned.";
+      act = "calconnect"; label = renew ? "Reconnect calendar" : "Connect calendar";
+    } else {
+      text = "Tell me a little about yourself, such as your routines and what matters to you, so suggestions fit your life.";
+      act = "aboutsheet"; label = "Add About me";
+    }
+    return '<div class="setup"><p>' + esc(text) + '</p><div class="actions"><button type="button" class="pill" data-act="' + act + '">' + label + '</button>' +
+      '<button type="button" class="quiet" data-act="snoozeask" data-what="' + what + '">Not now</button></div></div>';
+  }
+  function checkAbout() {
+    if (!Sync.enabled()) { return; }
+    Sync.intakeGet().then(function (r) { aboutStored = !!(r && r.stored); render(); }, function () { /* offline: ask nothing */ });
   }
 
   function midHtml(x, cards) {
@@ -1145,6 +1178,7 @@
     Ctx.calendar.load(profile.cals).then(function (r) {
       live.calendar = r ? r.events : []; live.other = r ? r.other : []; live.allDay = r ? r.allDay : [];
       live.cals = r ? r.calendars : []; live.calFailed = r ? r.failed : []; live.calState = r ? "ok" : "";
+      if (r) { ui.calChecked = true; }
       if (r && r.status === "needs_reconnect") { ui.calMsg = "Calendar sign-in needs renewing. Tap Connect."; }
       render();
     }).catch(function (err) { live.calState = "Could not read it (" + (err && err.message || "error") + ")."; render(); });
@@ -1191,7 +1225,7 @@
       if (wipe && !window.confirm("Replace all " + (ab2.info && ab2.info.chars ? ab2.info.chars.toLocaleString() + " characters " : "") + "already stored with this text?")) { return; }
       ab2.busy = true; ab2.msg = ""; render();
       Sync.intakePut(doc, wipe).then(function (r) {
-        ab2.busy = false; ab2.info = { stored: true, chars: r.chars, updated: Date.now() }; ab2.msg = wipe ? "Replaced." : "Added."; ui.draft = ""; render();
+        aboutStored = true; ab2.busy = false; ab2.info = { stored: true, chars: r.chars, updated: Date.now() }; ab2.msg = wipe ? "Replaced." : "Added."; ui.draft = ""; render();
       }, function (e) {
         ab2.busy = false; ab2.msg = e && e.status === 413 ? "That would pass the " + ABOUT_MAX.toLocaleString() + " character limit. Shorten it, or use Replace everything." : "Could not save. Check the connection and try again."; render();
       });
@@ -1253,6 +1287,7 @@
       });
       return;
     }
+    else if (act === "snoozeask") { save("cc.snooze." + el.getAttribute("data-what"), Date.now() + SNOOZE_MS); }
     else if (act === "caldisconnect") { Promise.resolve(Ctx.calendar.disconnect()).then(function () { render(); }); live.calendar = []; live.other = []; live.allDay = []; live.cals = []; live.calState = ""; ui.calMsg = ""; }
     else if (act === "calmode") {
       var cid = el.getAttribute("data-cal"), cur = live.cals.filter(function (c) { return c.id === cid; })[0];
@@ -1348,7 +1383,7 @@
   if (calResult === "connected") { test.live = true; } else if (calResult) { ui.calMsg = "Calendar connection stopped."; }
   document.addEventListener("visibilitychange", function () {
     if (document.visibilityState === "hidden") { save("cc.log", log.all()); Sync.uploadLog(log.all(), true); }
-    else if (Sync.enabled()) { loadCal(); Sync.addedFlush(); Sync.notesFlush(); mergeServerAdded(); refreshBank(); }
+    else if (Sync.enabled()) { loadCal(); checkAbout(); Sync.addedFlush(); Sync.notesFlush(); mergeServerAdded(); refreshBank(); }
   });
   var tokenMsg = Ctx.calendar.takeRedirectToken();
   if (tokenMsg === "") { test.live = true; } else if (tokenMsg) { ui.calMsg = tokenMsg; }
@@ -1402,9 +1437,10 @@
     }).catch(function () { /* offline: keep the copy on this device */ });
   }
   loadBank().then(function () {
-    if (test.live) { loadLive(); }
+    if (test.live) { loadLive(); } else if (Sync.enabled()) { loadCal(); }
     render();
   });
+  checkAbout();
   setInterval(function () {
     if (test.minutes === null && !ui.sheet && !ui.menu && (ui.screen === "today" || ui.screen === "stats") && !ui.drawer) { render(); }
   }, 30000);

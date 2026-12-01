@@ -45,7 +45,11 @@ button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulat
 .quiet { border: 0; background: transparent; color: var(--soft); font-size: 0.85rem; padding: 6px 8px; border-radius: 8px; }
 .quiet:hover { color: var(--ink); }
 
-.mid { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 12px; padding: 12px 16px; overflow-y: auto; }
+/* Centred when there is room; when the content is taller (a prompt above the cards) it starts at the top and scrolls,
+   instead of being cut off above the top edge the way justify-content: center would. */
+.mid { flex: 1; display: flex; flex-direction: column; gap: 12px; padding: 12px 16px; overflow-y: auto; }
+.mid > :first-child { margin-top: auto; }
+.mid > :last-child { margin-bottom: auto; }
 .stack { display: flex; flex-direction: column; gap: 14px; flex-shrink: 0; }
 .greeting { margin: 0 4px 2px; font-size: 1.75rem; line-height: 1.2; font-weight: 700; color: var(--ink); }
 .card { display: block; width: 100%; text-align: left; border: 0; border-radius: 18px; background: var(--card); color: var(--card-ink); padding: 15px 18px; min-height: 56px; font-size: 1.05rem; font-weight: 600; line-height: 1.35; box-shadow: inset 5px 0 0 var(--accent), 0 1px 2px rgba(0, 0, 0, 0.12); }
@@ -79,6 +83,10 @@ button.card:focus-visible, .pill:focus-visible, .row-btn:focus-visible, .integ:f
 .sheet .count { margin-left: auto; font-size: 0.82rem; }
 .sheet .quiet { color: var(--card-ink); }
 .note-line { font-size: 0.82rem; margin: 6px 0 0; }
+.setup { background: var(--card); color: var(--card-ink); border-radius: 16px; padding: 12px 14px; margin: 0 0 10px; }
+.setup p { margin: 0 0 8px; font-size: 0.95rem; }
+.setup .actions { display: flex; gap: 8px; align-items: center; }
+.setup .quiet { color: var(--card-ink); }
 
 .menu { position: absolute; z-index: 22; top: 0; left: 0; bottom: 0; width: min(20rem, 86%); padding: calc(64px + env(safe-area-inset-top)) 18px 24px; background: var(--card); color: var(--card-ink); display: flex; flex-direction: column; gap: 10px; }
 .menu .horizon { margin: 0 0 8px; font-weight: 700; }

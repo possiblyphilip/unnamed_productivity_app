@@ -8,3 +8,4 @@ unconscious-log-*.json
 
 # Personal transcripts and profile docs (root-level only; prompts/*.txt stay tracked)
 /*.txt
+/Kyra/
