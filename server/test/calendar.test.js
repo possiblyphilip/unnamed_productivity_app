@@ -61,7 +61,7 @@ test("poll caches today and tomorrow and bumps profile_version only when today c
   let events = [{ id: "1", summary: "Dentist", start: { dateTime: "2026-11-20T21:00:00Z" }, end: { dateTime: "2026-11-20T22:00:00Z" } },
     { id: "2", summary: "Holiday", start: { date: "2026-11-21" }, end: { date: "2026-11-22" } },
     { id: "3", status: "cancelled", summary: "x", start: { dateTime: "2026-11-20T19:00:00Z" }, end: { dateTime: "2026-11-20T20:00:00Z" } }];
-  const f = async (url) => url.includes("oauth2") ? resp({ access_token: "a" }) : resp({ items: events });
+  const f = async (url) => url.includes("oauth2") ? resp({ access_token: "a" }) : url.includes("calendarList") ? resp({ items: [{ id: "me", summary: "Me", primary: true }] }) : resp({ items: events });
   const { store, deps } = await setup(f);
   await store.put({ pk: "USER#kyra", sk: "CAL#google", token: await kms.encrypt("r", { user: "kyra" }), status: "ok" });
   assert.deepEqual(await pollAll(deps), { "USER#kyra": "ok" });
@@ -71,6 +71,24 @@ test("poll caches today and tomorrow and bumps profile_version only when today c
   assert.equal((await store.get("USER#kyra", "PROFILE")).profile_version, 1);
   assert.deepEqual(await pollAll(deps), { "USER#kyra": "unchanged" });
   assert.equal((await store.get("USER#kyra", "PROFILE")).profile_version, 1);
+});
+test("poll reads every calendar, tags events with it, tolerates one failing, and /v1/calendar returns the list", async () => {
+  const ev1 = (id, t) => ({ id, summary: t, start: { dateTime: "2026-11-20T21:00:00Z" }, end: { dateTime: "2026-11-20T22:00:00Z" } });
+  const f = async (url) => {
+    if (url.includes("oauth2")) { return resp({ access_token: "a" }); }
+    if (url.includes("calendarList")) { return resp({ items: [{ id: "me", summary: "Me", primary: true }, { id: "fam", summary: "Family", summaryOverride: "Home" }, { id: "bad", summary: "Broken" }] }); }
+    if (url.includes("/calendars/me/")) { return resp({ items: [ev1("1", "Dentist")] }); }
+    if (url.includes("/calendars/fam/")) { return resp({ items: [ev1("2", "Soccer"), { ...ev1("3", "Declined"), attendees: [{ self: true, responseStatus: "declined" }] }, { ...ev1("4", "Hold"), transparency: "transparent" }] }); }
+    return resp({}, false, 500);
+  };
+  const { store, deps, h } = await setup(f);
+  await store.put({ pk: "USER#kyra", sk: "CAL#google", token: await kms.encrypt("r", { user: "kyra" }), status: "ok" });
+  await pollAll(deps);
+  const today = (await store.get("USER#kyra", "CALDAY#2026-11-20")).events;
+  assert.deepEqual(today.map((e) => [e.title, e.cal, e.free]).sort(), [["Dentist", "me", false], ["Hold", "fam", true], ["Soccer", "fam", false]]);
+  const r = JSON.parse((await h(ev("GET", "/v1/calendar"))).body);
+  assert.deepEqual(r.calendars.map((c) => c.name), ["Me", "Home", "Broken"]);
+  assert.deepEqual(r.failed, ["Broken"]);
 });
 test("poll marks the connection needs_reconnect when Google revokes the grant, and /v1/calendar says so", async () => {
   const f = async () => resp({ error: "invalid_grant" }, false, 400);

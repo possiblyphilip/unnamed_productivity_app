@@ -296,7 +296,7 @@ Verified live: start returns a Google URL with the right redirect, `/v1/calendar
 
 `js/sync.js` (new). A setup link `<app url>#setup=<token>&api=<function url>` stores the device token in `cc.sync` and clears the hash. With a token: the impression log uploads to `POST /v1/log` (5 s after a save, and when the page is hidden; each record is resent only when its outcome, end time, event count or view count changes), and `Ctx.calendar` reads `GET /v1/calendar` and uses the server's connect and disconnect. Without a token the old browser-only Google flow is unchanged.
 
-Limits of the server calendar: only the primary calendar, so the per-calendar plan/show/off modes do not appear for server users, and `travel_min` is still 0. Not yet done: `profile_version` polling, and loading the bank from the server.
+The poll reads every calendar the person can read (`calendarList`, then each calendar's events; one failing is named in `failed`). Events carry `cal` (the calendar id), `uid` and `free`; the calendar list is kept on `CAL#google` and returned by `GET /v1/calendar`, and the phone applies the plan/show/off modes. `travel_min` is still 0. Not yet done: `profile_version` polling, and loading the bank from the server.
 Tested with a stubbed browser (`sync.js`) and server unit tests. Not tested in a real browser or with a real Google sign-in.
 
 ### Step 3 status (2026-11-23)

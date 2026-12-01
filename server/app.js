@@ -186,7 +186,7 @@ function makeHandler(deps) {
       const tz = p.tz || "America/Los_Angeles";
       const today = localDate(now(), tz), tomorrow = G.addDays(today, 1);
       const [a, b, cal] = await Promise.all([store.get("USER#" + user, "CALDAY#" + today), store.get("USER#" + user, "CALDAY#" + tomorrow), store.get("USER#" + user, "CAL#google")]);
-      return json(200, { status: cal ? cal.status : "none", last_sync: cal ? cal.last_sync || null : null, days: { [today]: cal && a ? a.events : [], [tomorrow]: cal && b ? b.events : [] } });
+      return json(200, { status: cal ? cal.status : "none", last_sync: cal ? cal.last_sync || null : null, calendars: cal ? cal.calendars || [] : [], failed: cal ? cal.failed || [] : [], days: { [today]: cal && a ? a.events : [], [tomorrow]: cal && b ? b.events : [] } });
     },
     // Options the person added themselves (long press on a card). One item per option, counted each time it is used,
     // so the planner can offer it as a card later. Kept apart from the impression log, which stays raw.

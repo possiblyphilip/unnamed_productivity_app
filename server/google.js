@@ -35,23 +35,44 @@ function midnight(dateStr, tz) {
 }
 function addDays(dateStr, n) { const [y, m, d] = dateStr.split("-").map(Number); return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10); }
 
-// Events from the primary calendar for [today, today + 2 days) local, as small plain records.
+async function gget(fetchFn, accessToken, url) {
+  const r = await fetchFn(url, { headers: { authorization: "Bearer " + accessToken } });
+  if (!r.ok) { const e = new Error("calendar " + r.status); e.status = r.status; throw e; }
+  return r.json();
+}
+// Every calendar the person can read, as small plain records.
+async function fetchCalendarList(fetchFn, accessToken) {
+  const data = await gget(fetchFn, accessToken, "https://www.googleapis.com/calendar/v3/users/me/calendarList?minAccessRole=reader&maxResults=100&fields=items(id,summary,summaryOverride,primary)");
+  return (data.items || []).map((c) => ({ id: c.id, name: c.summaryOverride || c.summary || c.id, primary: !!c.primary }));
+}
+// Events from every calendar for [today, today + 2 days) local. Each carries its calendar's id so the phone can apply
+// the per-calendar modes. One calendar failing does not lose the rest; it is named in `failed`.
 async function fetchEvents(fetchFn, accessToken, tz, now) {
   const today = localDate(now, tz);
-  const q = new URLSearchParams({
-    timeMin: new Date(midnight(today, tz)).toISOString(), timeMax: new Date(midnight(addDays(today, 2), tz)).toISOString(),
-    singleEvents: "true", orderBy: "startTime", maxResults: "100", timeZone: tz,
-    fields: "items(id,status,summary,location,start,end)"
+  const calendars = await fetchCalendarList(fetchFn, accessToken);
+  const failed = [];
+  const lists = await Promise.all(calendars.map(async (c) => {
+    const q = new URLSearchParams({
+      timeMin: new Date(midnight(today, tz)).toISOString(), timeMax: new Date(midnight(addDays(today, 2), tz)).toISOString(),
+      singleEvents: "true", orderBy: "startTime", maxResults: "100", timeZone: tz,
+      fields: "items(id,iCalUID,status,summary,location,start,end,transparency,attendees(self,responseStatus))"
+    });
+    try { return (await gget(fetchFn, accessToken, "https://www.googleapis.com/calendar/v3/calendars/" + encodeURIComponent(c.id) + "/events?" + q)).items || []; }
+    catch (e) { if (e.status === 401) { throw e; } failed.push(c.name); return []; }
+  }));
+  if (calendars.length && failed.length === calendars.length) { const e = new Error("calendar events failed"); e.status = 502; throw e; }
+  const events = [];
+  calendars.forEach((c, i) => {
+    for (const e of lists[i]) {
+      if (e.status === "cancelled" || (e.attendees || []).some((a) => a.self && a.responseStatus === "declined")) { continue; }
+      const allDay = !!(e.start && e.start.date);
+      events.push({
+        id: e.id, uid: e.iCalUID || e.id, cal: c.id, title: e.summary || "", location: e.location || "", allDay, free: e.transparency === "transparent",
+        start: allDay ? e.start.date : e.start.dateTime, end: allDay ? e.end.date : e.end.dateTime
+      });
+    }
   });
-  const r = await fetchFn("https://www.googleapis.com/calendar/v3/calendars/primary/events?" + q, { headers: { authorization: "Bearer " + accessToken } });
-  if (!r.ok) { const e = new Error("calendar " + r.status); e.status = r.status; throw e; }
-  const items = (await r.json()).items || [];
-  return items.filter((e) => e.status !== "cancelled").map((e) => {
-    const allDay = !!(e.start && e.start.date);
-    return {
-      id: e.id, title: e.summary || "", location: e.location || "", allDay,
-      start: allDay ? e.start.date : e.start.dateTime, end: allDay ? e.end.date : e.end.dateTime
-    };
-  });
+  events.sort((x, y) => (x.start < y.start ? -1 : x.start > y.start ? 1 : 0));
+  return { events, calendars, failed };
 }
 module.exports = { authUrl, exchangeCode, refresh, fetchEvents, localDate, localHour, midnight, addDays };

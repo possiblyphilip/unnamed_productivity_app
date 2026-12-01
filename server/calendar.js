@@ -29,8 +29,8 @@ async function pollUser(deps, cal) {
     if (t.body && t.body.error === "invalid_grant") { await store.put({ ...cal, status: "needs_reconnect", checked: now }); return "needs_reconnect"; }
     throw new Error("token refresh failed: " + (t.body && t.body.error));
   }
-  let events;
-  try { events = await G.fetchEvents(fetchFn, t.body.access_token, tz, now); }
+  let events, calendars, failed;
+  try { ({ events, calendars, failed } = await G.fetchEvents(fetchFn, t.body.access_token, tz, now)); }
   catch (e) { if (e.status === 401 || e.status === 403) { await store.put({ ...cal, status: "needs_reconnect", checked: now }); return "needs_reconnect"; } throw e; }
 
   const today = G.localDate(now, tz);
@@ -41,7 +41,7 @@ async function pollUser(deps, cal) {
     if (!prev || JSON.stringify(prev.events) !== JSON.stringify(list)) { changed = changed || date === today; }
     await store.put({ pk, sk: "CALDAY#" + date, events: list, synced: now, ttl: Math.floor(now / 1000) + TTL_SECONDS });
   }
-  await store.put({ ...cal, status: "ok", last_sync: now, checked: now });
+  await store.put({ ...cal, status: "ok", last_sync: now, checked: now, calendars, failed });
   if (changed) { await store.bumpVersion(pk); }
   return changed ? "ok" : "unchanged";
 }

@@ -140,24 +140,34 @@
   function todayNumber() { var d = new Date(); return Math.round(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000); }
   function declined(e) { return (e.attendees || []).some(function (a) { return a.self && a.responseStatus === "declined"; }); }
 
-  // From the server: the primary calendar for today, already cached there. Same shape as loadCalendar returns.
-  function loadServerCalendar() {
+  // From the server: every calendar it can read for today, already cached there, with the same per-calendar modes
+  // as the browser-only path. Same shape as loadCalendar returns.
+  function loadServerCalendar(modes) {
+    modes = modes || {};
     return Sync.calendar.load().then(function (r) {
-      var keys = Object.keys(r.days).sort(), today = keys[0], events = [], allDay = [];
+      var keys = Object.keys(r.days).sort(), today = keys[0], events = [], other = [], allDay = [], seen = {};
+      var cals = (r.calendars || []).map(function (c) { return { id: c.id, name: c.name, primary: !!c.primary, mode: modes[c.id] || defaultMode(c) }; });
+      var byId = {}; cals.forEach(function (c) { byId[c.id] = c; });
       (r.days[today] || []).forEach(function (e) {
+        var c = byId[e.cal] || { name: "Calendar", mode: "plan" };
+        if (c.mode === "off") { return; }
+        var key = (e.uid || e.id) + e.start;
+        if (seen[key]) { return; }
+        seen[key] = true;
         if (e.allDay) {
           var from = dayNumber(e.start), to = e.end ? dayNumber(e.end) : from + 1;
-          allDay.push({ title: e.title || "All-day event", cal: "Calendar", day: todayNumber() - from + 1, of: Math.max(1, to - from) });
-        } else {
-          events.push({ start: hhmm(minutesOf(e.start)), end: hhmm(minutesOf(e.end)), title: e.title || "Busy", travel_min: 0, cal: "Calendar" });
+          allDay.push({ title: e.title || "All-day event", cal: c.name, day: todayNumber() - from + 1, of: Math.max(1, to - from) });
+        } else if (!e.free) {
+          var ev = { start: hhmm(minutesOf(e.start)), end: hhmm(minutesOf(e.end)), title: e.title || "Busy", travel_min: 0, cal: c.name };
+          (c.mode === "plan" ? events : other).push(ev);
         }
       });
-      return { events: events, other: [], allDay: allDay, calendars: [], failed: [], status: r.status };
+      return { events: events, other: other, allDay: allDay, calendars: cals, failed: r.failed || [], status: r.status };
     });
   }
 
   function loadCalendar(modes) {
-    if (Sync.enabled()) { return loadServerCalendar(); }
+    if (Sync.enabled()) { return loadServerCalendar(modes); }
     var token = tokenRecord();
     if (!token) { return Promise.resolve(null); }
     modes = modes || {};
