@@ -470,3 +470,14 @@ test("the prompt tells the model how many minutes are usable", async () => {
   const { llm } = await run(screen([card()]));
   assert.match(llm.calls[0].prompt, /"usable_minutes_now":50/);
 });
+
+test("inside an event: the writer is told to suit the event, and the checker is told to flag anything that takes them away", async () => {
+  // 12:32 with an event 12:30 to 13:30: inside, 58 free, no buffer.
+  const llm = llmOf(screen([card({ label: "Say hello", duration_min: 5 })]));
+  const r = await makeNext({ llm, log: silent })({ bank, body: body({ now: "12:32", context: { calendar: [{ start: "12:30", end: "13:30", title: "Gingerbread house" }] } }) });
+  assert.equal(r.status, 200);
+  assert.match(llm.calls[0].system, /inside_event is true the person is at that event/);
+  assert.match(llm.calls[0].prompt, /"inside_event":true/);
+  assert.match(llm.reviewCalls[0].system, /inside an event/);
+  assert.match(llm.reviewCalls[0].prompt, /inside 13:30 "Gingerbread house"/);
+});
