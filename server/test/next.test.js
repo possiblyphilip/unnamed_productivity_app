@@ -19,7 +19,20 @@ const bank = {
 const card = (o) => Object.assign({ text: "Do a thing", label: "Thing", duration_min: 15, kind: "variation", source: "invented", why: "It is a good moment." }, o);
 const screen = (cards, title) => ({ title: title || "Now", cards });
 const body = (o) => Object.assign({ day: "2026-11-13", now: "11:30", context: { calendar: [{ start: "12:30", end: "13:30", title: "Appointment" }] } }, o);
-const llmOf = (...replies) => { const calls = []; const f = async (a) => { calls.push(a); const r = replies[Math.min(calls.length - 1, replies.length - 1)]; if (r instanceof Error) { throw r; } return { text: typeof r === "string" ? r : JSON.stringify(r), usage: { in: 10, out: 10 } }; }; f.calls = calls; return f; };
+// Writer calls take the replies in turn (the last one repeats). The self-check call is answered separately:
+// f.review(args) returns its JSON, and by default every card makes sense. f.calls holds writer calls only.
+const llmOf = (...replies) => {
+  const calls = [], reviewCalls = [];
+  const f = async (a) => {
+    if (a.schema && a.schema.properties && a.schema.properties.checks) { reviewCalls.push(a); return { text: JSON.stringify(f.review ? f.review(a, reviewCalls.length) : { checks: [] }), usage: { in: 5, out: 5 } }; }
+    calls.push(a);
+    const r = replies[Math.min(calls.length - 1, replies.length - 1)];
+    if (r instanceof Error) { throw r; }
+    return { text: typeof r === "string" ? r : JSON.stringify(r), usage: { in: 10, out: 10 } };
+  };
+  f.calls = calls; f.reviewCalls = reviewCalls;
+  return f;
+};
 const silent = () => {};
 async function run(reply, b, bk) { const llm = llmOf(reply); const r = await makeNext({ llm, log: silent })({ bank: bk === undefined ? bank : bk, body: body(b) }); return { r, llm }; }
 const root = (r) => r.body.nodes[r.body.root];
@@ -349,4 +362,82 @@ test("wording: a model card is cleaned to the rule", async () => {
   assert.deepEqual(c.steps, ["One step"]);
   assert.equal(c.why, "It is a good moment.");
   assert.equal(c.lens_note, "Waxing moon.");
+});
+
+// ---- the self-check ----
+const flagN = (...ns) => () => ({ checks: ns.map((n) => ({ n, makes_sense: false, reason: "too big for the time" })) });
+
+test("self-check: every card goes to the checker with its start time, free minutes and the event", async () => {
+  const llm = llmOf(screen([card({ label: "One", duration_min: 20 }), card({ label: "Two", duration_min: 20 })]));
+  const r = await makeNext({ llm, log: silent })({ bank, body: body() });
+  assert.equal(r.status, 200);
+  assert.equal(llm.reviewCalls.length, 1);
+  assert.match(llm.reviewCalls[0].prompt, /1\. starts 11:30, 60 min free \(until 12:30 "Appointment"\)/);
+  assert.match(llm.reviewCalls[0].prompt, /2\. starts/);
+});
+
+test("self-check: flagged cards make the writer try again, told why, and the new screen is sent", async () => {
+  const llm = llmOf(
+    screen([card({ label: "Software project", duration_min: 40 }), card({ label: "Tidy desk", duration_min: 10 })]),
+    screen([card({ label: "Reply to one email", duration_min: 10 })])
+  );
+  llm.review = (a, n) => n === 1 ? flagN(1)() : { checks: [] };
+  const r = await makeNext({ llm, log: silent })({ bank, body: body() });
+  assert.equal(r.status, 200);
+  assert.equal(llm.calls.length, 2);
+  assert.match(llm.calls[1].prompt, /Software project/);
+  assert.match(llm.calls[1].prompt, /too big for the time/);
+  assert.deepEqual(labels(r), ["Reply to one email"]);
+});
+
+test("self-check: still flagged on the second try, the flagged cards are dropped and the rest sent", async () => {
+  const two = () => screen([card({ label: "Yard work", duration_min: 40 }), card({ label: "Tidy desk", duration_min: 10 })]);
+  const llm = llmOf(two(), two());
+  llm.review = flagN(1);
+  const r = await makeNext({ llm, log: silent })({ bank, body: body() });
+  assert.equal(r.status, 200);
+  assert.deepEqual(labels(r), ["Tidy desk"]);
+});
+
+test("self-check: if every first-screen card is flagged twice, the screen still goes out rather than an error", async () => {
+  const llm = llmOf(screen([card({ label: "Only one", duration_min: 20 })]));
+  llm.review = flagN(1);
+  const r = await makeNext({ llm, log: silent })({ bank, body: body() });
+  assert.equal(r.status, 200);
+  assert.deepEqual(labels(r), ["Only one"]);
+});
+
+test("self-check: a flagged card on a child screen is dropped with its place, and picking leads on safely", async () => {
+  const kid = screen([card({ label: "Kid bad", duration_min: 10 }), card({ label: "Kid good", duration_min: 10 })]);
+  const top = screen([card({ label: "Top", duration_min: 10, next: kid })]);
+  const llm = llmOf(top);
+  // item 1 is the root card, items 2 and 3 are the child's cards
+  llm.review = flagN(2);
+  const r = await makeNext({ llm, log: silent })({ bank, body: body() });
+  assert.equal(r.status, 200);
+  const child = r.body.nodes[root(r).children["picked:" + root(r).cards[0]]];
+  assert.deepEqual(labels(r, child), ["Kid good"]);
+});
+
+test("self-check: a checker that fails or answers rubbish never blocks the screen", async () => {
+  const llm = llmOf(screen([card({ label: "Fine", duration_min: 10 })]));
+  llm.review = () => ({ nonsense: true });
+  const r1 = await makeNext({ llm, log: silent })({ bank, body: body() });
+  assert.equal(r1.status, 200);
+  const llm2 = llmOf(screen([card({ label: "Fine", duration_min: 10 })]));
+  llm2.review = () => { throw new Error("down"); };
+  const r2 = await makeNext({ llm: llm2, log: silent })({ bank, body: body() });
+  assert.equal(r2.status, 200);
+  assert.deepEqual(labels(r2), ["Fine"]);
+});
+
+test("self-check: a child screen is checked against the card picked to reach it, the first against today's picks", async () => {
+  const kid = screen([card({ label: "Kid", duration_min: 10 })]);
+  const llm = llmOf(screen([card({ label: "Top", text: "Go for a short run", duration_min: 10, next: kid })]));
+  const r = await makeNext({ llm, log: silent })({ bank, body: body({ today: [{ t: "09:00", picked: { label: "Coffee" } }] }) });
+  assert.equal(r.status, 200);
+  const p = llm.reviewCalls[0].prompt;
+  assert.match(p, /1\. .*earlier today: 09:00 Coffee/);
+  assert.match(p, /2\. .*just chosen: "Go for a short run" \(10 min\)/);
+  assert.match(llm.reviewCalls[0].system, /follow sensibly from what they just chose/);
 });

@@ -190,6 +190,7 @@ The model's JSON is untrusted input. Everything the app receives is built by det
 | No health or medical claims: a fixed word list over card text, steps, `why` and `lens_note`. Words that appear in the person's own bank text for that option are allowed | Card dropped |
 | Text is plain: control characters and angle brackets removed, whitespace collapsed, lengths capped, `kind` forced into the known set, 1 to 4 cards per screen, steps at most 8 | Cleaned or dropped |
 | Card ids and node ids are assigned by the server, never taken from the model | n/a |
+| Self-check: once a screen passes the checks above, a second, small model call is shown every card with its start time, the free minutes and the next event, and says which would not make sense to start then (open-ended, too big, an idea rather than an action). Fails open: if that call errors or returns rubbish, the screen goes out as it is | Flagged cards make the writer retry once, told why. If the retry also fails or is still flagged, the flagged cards are dropped and the rest sent (never an error, unless nothing else is left, in which case the screen goes out as is) |
 
 A screen that ends with no cards is retried. A child screen that ends with no cards is simply left out; the app asks again when it gets there. The checks do not limit what the model may invent. They only stop a card that breaks a rule from reaching the phone.
 

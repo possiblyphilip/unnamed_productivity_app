@@ -16,6 +16,7 @@ const SYSTEM_RULES = [
   "- Never offer anything on the 'picked or declined today' list, or anything already on the 'recently shown' list unless it is clearly right for now.",
   "- React to what was just picked: follow on from it, change pace, or move to something different, as a thoughtful person would.",
   "- duration_min is honest minutes start to finish. Everything must fit in the free minutes given, with the buffer left over. If a thing would not fit, give a short_version that does (the least that still counts) or leave it out.",
+  "- Every card must make sense to start now and be finished, or usefully started, before the next calendar event. Do not offer open-ended things (a software project, yard work, a long run) as they are when the free time is short: offer a small bounded piece of it, or leave it out. A card is something to do, not a general idea.",
   "- No health or medical claims: never say what their body, cycle or condition needs, and never name symptoms, hormones, treatments or conditions.",
   "- Lenses are creative constraints, not predictions. When a lens shaped a card, say so plainly in lens_note (for example: Waxing moon, so something that starts a thing). Leave lens_note out when no lens shaped it.",
   "- why is one plain sentence on why this card now, shown only if they ask.",
@@ -117,6 +118,73 @@ function parse(text) {
   try { const j = JSON.parse(text); return j && typeof j === "object" ? j : null; } catch (e) { return null; }
 }
 
+// ---- the self-check: before a screen is sent, the model is asked whether each card makes sense for the time left ----
+const REVIEW_RULES = [
+  "You check the cards of a day-guide app before the person sees them. For each card you are told when it would start, how many minutes are free, what the next calendar event is, and what the person has just chosen or done before it.",
+  "Say makes_sense is false only when a sensible person would not pick that card at that moment: it is open-ended or much bigger than the free time (a whole software project, yard work, a long run), it needs getting somewhere or setting up that would eat the free time, it would clash with the event, or it is not an action at all (a route choice with nowhere to go, a vague idea), or it does not follow sensibly from what they just chose (it repeats it, undoes it, needs what it used up, or is a jarring thing to do straight after it).",
+  "A card whose text is a small bounded piece of a big thing is fine. When in doubt, makes_sense is true.",
+  "reason is a short plain fragment. Output JSON only, in the given schema."
+].join("\n");
+
+const REVIEW_SCHEMA = {
+  type: "object",
+  properties: { checks: { type: "array", items: { type: "object", properties: { n: { type: "integer" }, makes_sense: { type: "boolean" }, reason: { type: "string" } }, required: ["n", "makes_sense"] } } },
+  required: ["checks"]
+};
+
+// Every card in the bundle with the time it would start and the time that is free then.
+function reviewItems(bundle, calendar, today) {
+  const items = [];
+  // What came just before each screen: the card picked to reach a child screen, or today's last picks for the first.
+  const before = {};
+  const rootNode = bundle.nodes[bundle.root];
+  for (const link of Object.keys(rootNode.children)) {
+    const c = bundle.cards[link.replace(/^picked:/, "")];
+    if (c && rootNode.children[link]) { before[rootNode.children[link]] = '"' + c.text + '" (' + c.duration_min + " min)"; }
+  }
+  const picks = (today || []).filter((t) => t.picked).slice(-3).map((t) => (t.t ? t.t + " " : "") + t.picked.label);
+  before[bundle.root] = picks.length ? "earlier today: " + picks.join("; ") : "";
+  for (const nid of Object.keys(bundle.nodes)) {
+    const node = bundle.nodes[nid];
+    const start = S.mins(node.window[0]);
+    const f = S.freeMinutes(start, calendar);
+    const ev = (calendar || []).find((e) => (f.during ? S.mins(e.end) === f.until : S.mins(e.start) === f.until));
+    for (const cid of node.cards) { items.push({ n: items.length + 1, nid, cid, start, f, ev, prev: before[nid] || "", card: bundle.cards[cid] }); }
+  }
+  return items;
+}
+
+function reviewPrompt(items) {
+  return "CARDS\n" + items.map((i) => {
+    const where = i.f.during ? "inside " : "until ";
+    const what = i.ev && i.ev.title ? ' "' + S.clean(i.ev.title, 60) + '"' : (i.ev ? " an event" : " the end of the day");
+    return i.n + ". starts " + S.hhmm(i.start) + ", " + i.f.free + " min free (" + where + S.hhmm(i.f.until) + what + "): \"" + i.card.text + "\", " + i.card.duration_min + " min" + (i.prev ? (i.prev.indexOf("earlier") === 0 ? "; " : "; just chosen: ") + i.prev : "; nothing chosen yet");
+  }).join("\n");
+}
+
+// Takes the flagged cards out of the bundle, and with a picked card its child screen; a child screen left
+// empty goes too (the app asks again when it gets there). Returns false if the first screen would be empty.
+function prune(bundle, flagged) {
+  const gone = new Set(flagged);
+  const rootNode = bundle.nodes[bundle.root];
+  if (!rootNode.cards.some((id) => !gone.has(id))) { return false; }
+  for (const nid of Object.keys(bundle.nodes)) {
+    const node = bundle.nodes[nid];
+    node.cards = node.cards.filter((id) => !gone.has(id));
+    node.show = Math.min(node.cards.length, node.show);
+  }
+  for (const id of gone) {
+    const link = "picked:" + id;
+    if (rootNode.children[link]) { delete bundle.nodes[rootNode.children[link]]; delete rootNode.children[link]; }
+    delete bundle.cards[id];
+  }
+  for (const link of Object.keys(rootNode.children)) {
+    const child = bundle.nodes[rootNode.children[link]];
+    if (child && !child.cards.length) { delete bundle.nodes[child.id]; delete rootNode.children[link]; }
+  }
+  return true;
+}
+
 // deps: { llm({system, prompt, schema, maxTokens}) -> {text, usage}, log }
 function makeNext(deps) {
   const log = deps.log || ((o) => console.log(JSON.stringify(o)));
@@ -129,7 +197,28 @@ function makeNext(deps) {
     const p = buildPrompt(req, bank, { intake, notes: allNotes, tz });
     const ctx = { day: req.day, nowMin: S.mins(req.now), calendar: req.context.calendar, buffer: req.buffer, bank: p.byId, banned: S.bannedToday(req) };
 
-    let prompt = p.prompt, usageIn = 0, usageOut = 0, attempts = 0, last = [], finish = null;
+    // Asks the model whether each card makes sense for the time left. Returns { flagged: [card id], reasons: [text] },
+    // or null if the check could not be made (then the screen goes out unchecked, as it did before the check existed).
+    async function selfCheck(bundle) {
+      const items = reviewItems(bundle, ctx.calendar, req.today);
+      if (!items.length) { return null; }
+      let r;
+      try { r = await deps.llm({ system: REVIEW_RULES, prompt: reviewPrompt(items), schema: REVIEW_SCHEMA, maxTokens: 1500 }); }
+      catch (e) { return null; }
+      usageIn += r.usage ? r.usage.in : 0; usageOut += r.usage ? r.usage.out : 0;
+      const j = parse(r.text);
+      if (!j || !Array.isArray(j.checks)) { return null; }
+      const flagged = [], reasons = [];
+      for (const c of j.checks) {
+        const it = c && items[c.n - 1];
+        if (!it || c.makes_sense !== false) { continue; }
+        flagged.push(it.cid);
+        reasons.push('"' + it.card.label + '" at ' + S.hhmm(it.start) + " (" + it.f.free + " min free): " + S.clean(c.reason, 120));
+      }
+      return { flagged, reasons };
+    }
+
+    let prompt = p.prompt, usageIn = 0, usageOut = 0, attempts = 0, last = [], finish = null, fallback = null;
     // Rejection reasons for the log: the text after "<card name>: " only, so no card content is logged.
     const kinds = (ps) => ps.slice(0, 6).map((x) => String(x).replace(/^.*?: /, "").replace(/\(.*$/, "").slice(0, 60));
     for (attempts = 1; attempts <= 2; attempts++) {
@@ -144,11 +233,31 @@ function makeNext(deps) {
         const built = S.build(raw, ctx);
         last = built.problems;
         if (built.bundle) {
-          log({ evt: "next", ok: true, attempts, intake_chars: intake ? Math.min(String(intake).length, MAX_INTAKE_CHARS) : 0, notes: allNotes.length, tokens_in: usageIn, tokens_out: usageOut, cards: Object.keys(built.bundle.cards).length, dropped: built.problems.length });
+          let flagged = 0;
+          const chk = await selfCheck(built.bundle);
+          if (chk && chk.flagged.length) {
+            flagged = chk.flagged.length;
+            if (attempts < 2) {
+              last = chk.reasons;
+              // If the retry comes to nothing, this first screen, minus the flagged cards, is still better than an error.
+              const kept = JSON.parse(JSON.stringify(built.bundle));
+              if (prune(kept, chk.flagged)) { fallback = kept; }
+              prompt = p.prompt + "\n\nYour previous screen was checked and these cards do not make sense for the time left:\n- " + chk.reasons.slice(0, 10).join("\n- ") + "\nWrite a new screen without them, and with nothing like them.";
+              continue;
+            }
+            // Second try and still flagged: send what is left, unless that leaves the first screen empty.
+            const copy = JSON.parse(JSON.stringify(built.bundle));
+            if (prune(copy, chk.flagged)) { built.bundle = copy; }
+          }
+          log({ evt: "next", ok: true, attempts, flagged, intake_chars: intake ? Math.min(String(intake).length, MAX_INTAKE_CHARS) : 0, notes: allNotes.length, tokens_in: usageIn, tokens_out: usageOut, cards: Object.keys(built.bundle.cards).length, dropped: built.problems.length });
           return { status: 200, body: Object.assign({ generated_at: new Date().toISOString() }, built.bundle) };
         }
       }
       prompt = p.prompt + "\n\nYour previous screen was rejected. Reasons:\n- " + last.slice(0, 10).join("\n- ") + "\nWrite a new screen that fixes these.";
+    }
+    if (fallback) {
+      log({ evt: "next", ok: true, attempts: 2, flagged: "kept-first", tokens_in: usageIn, tokens_out: usageOut, cards: Object.keys(fallback.cards).length });
+      return { status: 200, body: Object.assign({ generated_at: new Date().toISOString() }, fallback) };
     }
     log({ evt: "next", ok: false, attempts: 2, tokens_in: usageIn, tokens_out: usageOut, dropped: last.length, finish, reasons: kinds(last) });
     return { status: 502, body: { error: "no_valid_screen" } };
