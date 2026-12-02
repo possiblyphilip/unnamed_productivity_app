@@ -9,10 +9,10 @@
   function load(k, d) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
   function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage blocked */ } }
 
-  // A refresh starts the day from scratch. Kept: the Google Calendar sign-in, the settings on the Integrations
+  // A refresh keeps the day going: the last pick, the screen you were on, and the labels shown, picked and turned down (these reset on a new day). Also kept: the Google Calendar sign-in, the settings on the Integrations
   // screen, the impression log (a record of what was shown and done, which must outlive a refresh), the options the
   // person added and the queue of them not yet sent, and the server link (device token and upload marks, see sync.js). Anything Sync stores under cc. must be listed here.
-  var KEEP = { "cc.gcal": 1, "cc.lenses": 1, "cc.profile": 1, "cc.you": 1, "cc.log": 1, "cc.mybank": 1, "cc.sync": 1, "cc.syncmark": 1, "cc.calstatus": 1, "cc.added": 1, "cc.addedq": 1, "cc.snooze.cal": 1, "cc.snooze.about": 1, "cc.snooze.loc": 1, "cc.tzsent": 1 };
+  var KEEP = { "cc.state": 1, "cc.mbundle": 1, "cc.mrecent": 1, "cc.gcal": 1, "cc.lenses": 1, "cc.profile": 1, "cc.you": 1, "cc.log": 1, "cc.mybank": 1, "cc.sync": 1, "cc.syncmark": 1, "cc.calstatus": 1, "cc.added": 1, "cc.addedq": 1, "cc.snooze.cal": 1, "cc.snooze.about": 1, "cc.snooze.loc": 1, "cc.tzsent": 1 };
   try {
     Object.keys(localStorage).forEach(function (k) { if (k.indexOf("cc.") === 0 && !KEEP[k]) { localStorage.removeItem(k); } });
   } catch (e) { /* storage blocked */ }
