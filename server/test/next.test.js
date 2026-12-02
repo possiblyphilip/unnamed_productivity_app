@@ -146,10 +146,10 @@ test("an unusable reply is retried once, with the reasons", async () => {
   assert.deepEqual(labels(r), ["Ok"]);
 });
 
-test("invalid JSON twice gives no_valid_screen, a thrown error gives model_unavailable, and nothing personal is logged", async () => {
+test("invalid JSON twice with nothing in the bank gives no_valid_screen, a thrown error gives model_unavailable, and nothing personal is logged", async () => {
   const logs = [];
   const log = (o) => logs.push(JSON.stringify(o));
-  let r = await makeNext({ llm: llmOf("not json", "{{"), log })({ bank, body: body({ context: { calendar: [{ start: "12:30", end: "13:30", title: "Private thing" }] } }) });
+  let r = await makeNext({ llm: llmOf("not json", "{{"), log })({ bank: { options: [], profile: {} }, body: body({ context: { calendar: [{ start: "12:30", end: "13:30", title: "Private thing" }] } }) });
   assert.equal(r.status, 502); assert.equal(r.body.error, "no_valid_screen");
   r = await makeNext({ llm: llmOf(new Error("gemini 429 RESOURCE_EXHAUSTED")), log })({ bank, body: body() });
   assert.equal(r.status, 502); assert.equal(r.body.error, "model_unavailable");
@@ -440,4 +440,33 @@ test("self-check: a child screen is checked against the card picked to reach it,
   assert.match(p, /1\. .*earlier today: 09:00 Coffee/);
   assert.match(p, /2\. .*just chosen: "Go for a short run" \(10 min\)/);
   assert.match(llm.reviewCalls[0].system, /follow sensibly from what they just chose/);
+});
+
+// ---- fallback when the model cannot write a screen that fits ----
+test("fallback: when the model twice writes only cards that do not fit, cards from the bank that do fit are sent", async () => {
+  // 11:30 with an event at 12:30: 60 free, 10 buffer, 50 usable. Every model card is 90 minutes.
+  const tooLong = screen([card({ label: "Huge", duration_min: 90 })]);
+  const logs = [];
+  const r = await makeNext({ llm: llmOf(tooLong, tooLong), log: (o) => logs.push(o) })({ bank, body: body() });
+  assert.equal(r.status, 200);
+  const got = labels(r);
+  assert.ok(got.length >= 1 && got.every((l) => ["Walk round the block", "Stretch hips and hamstrings", "Therapy session notes"].includes(l)));
+  assert.ok(root(r).cards.every((id) => r.body.cards[id].duration_min <= 50));
+  const last = logs[logs.length - 1];
+  assert.equal(last.fallback, true);
+  assert.equal(last.free, 60);
+  assert.match(last.reasons[0], /does not fit \(90 min plus 10 buffer, 60 free\)/);
+});
+
+test("fallback: a bank option too long for the time is not offered, and nothing fitting still gives an error", async () => {
+  const tooLong = screen([card({ label: "Huge", duration_min: 90 })]);
+  // 11:30, event at 11:50: 20 free, 10 usable. The shortest bank option is 15.
+  const r = await makeNext({ llm: llmOf(tooLong, tooLong), log: silent })({ bank, body: body({ context: { calendar: [{ start: "11:50", end: "12:30", title: "Soon" }] } }) });
+  assert.equal(r.status, 502);
+  assert.equal(r.body.error, "no_valid_screen");
+});
+
+test("the prompt tells the model how many minutes are usable", async () => {
+  const { llm } = await run(screen([card()]));
+  assert.match(llm.calls[0].prompt, /"usable_minutes_now":50/);
 });

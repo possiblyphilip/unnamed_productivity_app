@@ -15,7 +15,7 @@ const SYSTEM_RULES = [
   "- Offer 3 or 4 cards on the screen, best first, then up to 3 more after them, held in reserve to stand in when the person replaces a card. Use the person's own bank where it fits (source \"bank:<id>\", you may reword); invent something new (source \"invented\") when nothing in the bank fits or the day has gone stale. At least one card on each screen should be something not offered in the last few days, if you can.",
   "- Never offer anything on the 'picked or declined today' list, or anything already on the 'recently shown' list unless it is clearly right for now.",
   "- React to what was just picked: follow on from it, change pace, or move to something different, as a thoughtful person would.",
-  "- duration_min is honest minutes start to finish. Everything must fit in the free minutes given, with the buffer left over. If a thing would not fit, give a short_version that does (the least that still counts) or leave it out.",
+  "- duration_min is honest minutes start to finish. Every duration_min must be no more than usable_minutes_now (free minutes minus the buffer); count that before you write each card, and do the same for the screen that follows a pick. If a thing would not fit, give a short_version that does (the least that still counts) or leave it out.",
   "- Every card must make sense to start now and be finished, or usefully started, before the next calendar event. Do not offer open-ended things (a software project, yard work, a long run) as they are when the free time is short: offer a small bounded piece of it, or leave it out. A card is something to do, not a general idea.",
   "- No health or medical claims: never say what their body, cycle or condition needs, and never name symptoms, hormones, treatments or conditions.",
   "- Lenses are creative constraints, not predictions. When a lens shaped a card, say so plainly in lens_note (for example: Waxing moon, so something that starts a thing). Leave lens_note out when no lens shaped it.",
@@ -106,7 +106,7 @@ function buildPrompt(req, bank, extra) {
     "\n\nTHE PERSON'S BANK (id, text, usual minutes):\n" + JSON.stringify(bv.view) + "\n\nPROFILE:\n" + JSON.stringify(profileView(bank));
   const f = S.freeMinutes(S.mins(req.now), req.context.calendar);
   const day = {
-    day: req.day, now: req.now, free_minutes_now: f.free, inside_event: f.during, buffer_minutes: f.during ? 0 : req.buffer, energy: req.energy, off_plan_today: req.day_mode,
+    day: req.day, now: req.now, free_minutes_now: f.free, inside_event: f.during, buffer_minutes: f.during ? 0 : req.buffer, usable_minutes_now: Math.max(0, f.free - (f.during ? 0 : req.buffer)), energy: req.energy, off_plan_today: req.day_mode,
     context: req.context, lenses: req.lenses, today_so_far: req.today,
     recently_shown_last_days: req.recent.shown, recently_picked: req.recent.picked, recently_declined: req.recent.declined
   };
@@ -185,6 +185,20 @@ function prune(bundle, flagged) {
   return true;
 }
 
+// When the model twice fails to write a screen that fits, offer what the person's own bank has that does fit, so
+// they get cards and not an error. Goes through the same checks as anything the model writes.
+function hashOf(str) { let h = 0; for (let i = 0; i < str.length; i++) { h = (h * 31 + str.charCodeAt(i)) >>> 0; } return h; }
+function bankFallback(byId, req, ctx) {
+  const f = S.freeMinutes(ctx.nowMin, ctx.calendar), room = f.free - (f.during ? 0 : ctx.buffer);
+  const cards = Object.keys(byId).map((id) => byId[id])
+    .filter((o) => { const d = Number(o.dur || o.duration_min); return d >= 1 && d <= room; })
+    .sort((a, b) => hashOf(a.id + req.now) - hashOf(b.id + req.now)).slice(0, 7)
+    .map((o) => ({ text: o.text, label: S.clean(o.label || o.text, 48), duration_min: Number(o.dur || o.duration_min), kind: S.KINDS.indexOf(o.kind) === -1 ? "routine" : o.kind, source: "bank:" + o.id, why: "It fits the time you have." }));
+  if (!cards.length) { return null; }
+  const built = S.build({ title: "Now", cards }, ctx);
+  return built.bundle;
+}
+
 // deps: { llm({system, prompt, schema, maxTokens}) -> {text, usage}, log }
 function makeNext(deps) {
   const log = deps.log || ((o) => console.log(JSON.stringify(o)));
@@ -220,7 +234,7 @@ function makeNext(deps) {
 
     let prompt = p.prompt, usageIn = 0, usageOut = 0, attempts = 0, last = [], finish = null, fallback = null;
     // Rejection reasons for the log: the text after "<card name>: " only, so no card content is logged.
-    const kinds = (ps) => ps.slice(0, 6).map((x) => String(x).replace(/^.*?: /, "").replace(/\(.*$/, "").slice(0, 60));
+    const kinds = (ps) => ps.slice(0, 6).map((x) => { const t = String(x).replace(/^.*?: /, ""); return (/^does not fit/.test(t) ? t : t.replace(/\(.*$/, "")).slice(0, 80); });
     for (attempts = 1; attempts <= 2; attempts++) {
       let r;
       try { r = await deps.llm({ system: p.system, prompt, schema: SCHEMA, maxTokens: 6000 }); }
@@ -259,7 +273,10 @@ function makeNext(deps) {
       log({ evt: "next", ok: true, attempts: 2, flagged: "kept-first", tokens_in: usageIn, tokens_out: usageOut, cards: Object.keys(fallback.cards).length });
       return { status: 200, body: Object.assign({ generated_at: new Date().toISOString() }, fallback) };
     }
-    log({ evt: "next", ok: false, attempts: 2, tokens_in: usageIn, tokens_out: usageOut, dropped: last.length, finish, reasons: kinds(last) });
+    const fb = bankFallback(p.byId, req, ctx);
+    const fr = S.freeMinutes(ctx.nowMin, ctx.calendar);
+    log({ evt: "next", ok: !!fb, fallback: !!fb, attempts: 2, free: fr.free, buffer: fr.during ? 0 : ctx.buffer, tokens_in: usageIn, tokens_out: usageOut, dropped: last.length, finish, reasons: kinds(last) });
+    if (fb) { return { status: 200, body: Object.assign({ generated_at: new Date().toISOString() }, fb) }; }
     return { status: 502, body: { error: "no_valid_screen" } };
   };
 }
