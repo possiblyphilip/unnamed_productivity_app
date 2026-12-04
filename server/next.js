@@ -219,6 +219,13 @@ function makeNext(deps) {
     const c = S.cleanRequest(body);
     if (c.error) { return { status: 400, body: { error: c.error } }; }
     const req = c.req;
+    // Too few usable minutes for anything worth offering: a quiet screen, with no model call.
+    const f0 = S.freeMinutes(S.mins(req.now), req.context.calendar);
+    if (f0.free - (f0.during ? 0 : req.buffer) < S.LIMITS.quietBelow) {
+      const nowMin = S.mins(req.now);
+      log({ evt: "next", ok: true, quiet: true, free: f0.free, buffer: f0.during ? 0 : req.buffer });
+      return { status: 200, body: Object.assign({ generated_at: new Date().toISOString() }, S.quietBundle({ day: req.day, nowMin, calendar: req.context.calendar }, f0)) };
+    }
     const allNotes = mergeNotes(S.cleanNotes(notes, 200), req.notes, MAX_NOTES);
     // What the server has of the person's earlier screens. Picks and turn-downs from today that the phone did not send
     // (cleared storage, a second device) join `today`, so they are not offered again.

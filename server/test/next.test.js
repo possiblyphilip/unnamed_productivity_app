@@ -481,3 +481,31 @@ test("inside an event: the writer is told to suit the event, and the checker is 
   assert.match(llm.reviewCalls[0].system, /inside an event/);
   assert.match(llm.reviewCalls[0].prompt, /inside 13:30 "Gingerbread house"/);
 });
+
+test("too few usable minutes: a quiet screen, no model call, and the app can walk it", async () => {
+  const llm = llmOf(screen([card({ label: "Never asked" })]));
+  const run2 = (b) => makeNext({ llm, log: silent })({ bank, body: body(b) });
+  // 12:25 with an event at 12:30 and a 10 minute buffer: 5 free, nothing usable.
+  const r = await run2({ now: "12:25", context: { calendar: [{ start: "12:30", end: "13:30", title: "Appointment" }] } });
+  assert.equal(r.status, 200);
+  assert.equal(llm.calls.length, 0);
+  assert.equal(root(r).title, "Get ready");
+  assert.equal(root(r).quiet, "Get ready for Appointment");
+  const cur = Model.advance(r.body, {}, Model.mins("12:25"));
+  assert.equal(cur.id, r.body.root);
+  assert.deepEqual(cur.cards, []);
+  assert.equal(Model.advance(r.body, {}, Model.mins("12:50")).id, null, "once its window has passed the app asks again");
+  assert.deepEqual(root(r).cards, []);
+  // The first call of the day at 9 free minutes with the default buffer is the case that used to fail.
+  const r2 = await run2({ now: "12:21", context: { calendar: [{ start: "12:30", end: "13:30", title: "" }] } });
+  assert.equal(root(r2).quiet, "Get ready for what is next");
+  // Inside an event with a few minutes left, and the end of the day.
+  const r3 = await run2({ now: "13:27", context: { calendar: [{ start: "12:30", end: "13:30", title: "Appointment" }] } });
+  assert.equal(root(r3).quiet, "Nearly time to wrap up here");
+  const r4 = await run2({ now: "23:57", context: { calendar: [] } });
+  assert.equal(root(r4).quiet, "Nothing needed right now");
+  // Enough minutes: the model is asked as before.
+  const r5 = await run2({ now: "12:00", context: { calendar: [{ start: "12:30", end: "13:30", title: "Appointment" }] } });
+  assert.equal(llm.calls.length, 1);
+  assert.equal(r5.status, 200);
+});

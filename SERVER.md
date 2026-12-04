@@ -175,6 +175,8 @@ The phone's `today` and `recent` lists are kept, but the server now also reads i
 - **A new start in life:** `new-life-epoch <user>` sets `history_since` on `PROFILE`. Records before it are not read in detail or counted, the old summary is kept as `HISTSUM#<old start>`, and nothing is deleted. The planned "rewrite my About me" feature should call the same step.
 - **Known limits:** a phone offline for more than 36 hours uploads impressions that are already in the summary's past and are not counted; two `POST /next` requests at the same moment can count the same impressions twice in the summary.
 
+**Tiny gaps.** When the usable minutes (free minutes minus the buffer, or the minutes left inside an event) are under 5, `POST /next` does not ask the model. It returns a screen with no cards and one line of text, which the app shows as a still card: "Get ready for <event>" before an event, "Nearly time to wrap up here" inside one, "Nothing needed right now" at the end of the day. Such a screen is not saved as a `SCREEN#` item.
+
 ### Decisions (from the design interview, 2026-11-29)
 
 | Question | Decision |

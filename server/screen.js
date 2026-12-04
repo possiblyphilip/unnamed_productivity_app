@@ -10,7 +10,7 @@ const HEALTH = /\b(cure[sd]?|treat(?:s|ed|ment|ments)?|diagnos\w*|symptoms?|horm
 
 const LIMITS = {
   title: 60, text: 160, label: 48, step: 140, steps: 8, goal: 40, why: 240, lens_note: 160,
-  minDur: 1, maxDur: 240, cardsPerScreen: 4, cardsMax: 7, windowMin: 90, defaultBuffer: 10, dayEnd: 24 * 60 - 1
+  minDur: 1, maxDur: 240, quietBelow: 5, cardsPerScreen: 4, cardsMax: 7, windowMin: 90, defaultBuffer: 10, dayEnd: 24 * 60 - 1
 };
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -168,6 +168,21 @@ function build(raw, ctx) {
   };
 }
 
+// A screen with no cards, only a line of text the app shows as a still card. Used when the usable minutes are too few
+// for anything worth offering (LIMITS.quietBelow), so the model is not asked and the person is not shown an error.
+function quietBundle(ctx, f) {
+  const ev = (ctx.calendar || []).find((e) => (f.during ? mins(e.end) === f.until : mins(e.start) === f.until));
+  const name = ev && ev.title ? frag(clean(ev.title, 60)) : "";
+  const text = f.during ? "Nearly time to wrap up here" : ev ? (name ? "Get ready for " + name : "Get ready for what is next") : "Nothing needed right now";
+  const nodeId = sid([ctx.day, "quiet", String(ctx.nowMin)]);
+  const node = {
+    id: nodeId, title: f.during ? "Nearly done" : ev ? "Get ready" : "Now",
+    window: [hhmm(ctx.nowMin), hhmm(Math.min(f.until, ctx.nowMin + LIMITS.windowMin))],
+    cards: [], quiet: text, show: 0, children: { expired: null }, facts: []
+  };
+  return { schema: 2, source: "model", root: nodeId, cards: {}, nodes: { [nodeId]: node } };
+}
+
 // Typed notes ("Tell it something", and the reason given when a card is turned down). Whatever the source, they
 // are trimmed to the same shape: { t (ms), text, kind: note | reason, about (option id or null) }.
 const NOTE_MAX = 1000;
@@ -237,4 +252,4 @@ function bannedToday(req) {
   return s;
 }
 
-module.exports = { cleanNotes, NOTE_MAX, build, cleanRequest, bannedToday, freeMinutes, fit, clean, frag, sent, norm, flagged, mins, hhmm, KINDS, LIMITS };
+module.exports = { quietBundle, cleanNotes, NOTE_MAX, build, cleanRequest, bannedToday, freeMinutes, fit, clean, frag, sent, norm, flagged, mins, hhmm, KINDS, LIMITS };

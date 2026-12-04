@@ -269,7 +269,7 @@ function makeHandler(deps) {
       const history = await loadHistory(pk, p, row ? row.bank : null, tz);
       const r = await nextFn({ bank: row ? row.bank : null, body, intake: intake ? intake.text : "", notes, tz, history });
       // Keep the cards of every screen that goes out, so a later pick can be read back by name.
-      if (r.status === 200 && r.body && r.body.nodes) {
+      if (r.status === 200 && r.body && r.body.cards && Object.keys(r.body.cards).length) {
         try { await store.put(require("./history").screenItem(user, r.body, now())); } catch (e) { console.log(JSON.stringify({ evt: "screen_save", ok: false })); }
       }
       return json(r.status, r.body);
