@@ -59,10 +59,24 @@
     return { id: null, node: null, cards: [], skipped: skipped };
   }
 
+  // When an activity started at minute `m` that would take `minutes` really ends: the planned end, or sooner if a calendar
+  // event gets in the way. Inside an event it can last until the event ends; before one, until it starts. A card is fitted
+  // to the free time when its screen is written, but it may be picked later, so the fit is checked again here.
+  function untilFor(calendar, m, minutes) {
+    var planned = m + (minutes || 0), limit = null;
+    (calendar || []).forEach(function (e) {
+      var s = mins(e.start), en = mins(e.end);
+      if (!(en > s)) { return; }
+      var edge = m >= s && m < en ? en : s > m ? s : null;
+      if (edge !== null && (limit === null || edge < limit)) { limit = edge; }
+    });
+    return limit !== null && limit < planned ? limit : planned;
+  }
+
   function childFor(node, card) {
     var c = node.children;
     return c["picked:" + card.id];
   }
 
-  return { mins: mins, hhmm: hhmm, clock: clock, liveFor: liveFor, advance: advance, childFor: childFor };
+  return { mins: mins, hhmm: hhmm, clock: clock, liveFor: liveFor, advance: advance, childFor: childFor, untilFor: untilFor };
 });

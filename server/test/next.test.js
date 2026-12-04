@@ -568,3 +568,15 @@ test("the self-check is not asked about categories", async () => {
   assert.doesNotMatch(llm.reviewCalls[0].prompt, /Something active|Something slow/);
   assert.match(llm.reviewCalls[0].prompt, /Stretch for ten/);
 });
+
+test("an activity never runs past the next calendar event, and inside an event it ends with it", () => {
+  const cal = [{ start: "14:00", end: "15:00" }, { start: "16:00", end: "17:00" }];
+  const m = Model.mins;
+  assert.equal(Model.untilFor(cal, m("13:20"), 30), m("13:50"), "fits: planned end");
+  assert.equal(Model.untilFor(cal, m("13:40"), 45), m("14:00"), "picked late: stops where the event starts");
+  assert.equal(Model.untilFor(cal, m("14:20"), 60), m("15:00"), "inside an event: until it ends");
+  assert.equal(Model.untilFor(cal, m("15:10"), 90), m("16:00"), "between events: until the next starts");
+  assert.equal(Model.untilFor(cal, m("17:30"), 20), m("17:50"), "nothing after: planned end");
+  assert.equal(Model.untilFor([], m("09:00"), 15), m("09:15"));
+  assert.equal(Model.untilFor([{ start: "10:00", end: "10:00" }], m("09:50"), 30), m("10:20"), "an empty event is ignored");
+});

@@ -960,7 +960,7 @@
     var child = Model.childFor(x.view.node, card);
     // Opening a category is only navigation: it is not an activity and it does not move the day on.
     if (!card.opens) {
-      S.activity = { option: card.option, label: card.label || card.text, steps: card.steps || null, at: x.m, until: x.m + (card.duration_min || 0) };
+      S.activity = { option: card.option, label: card.label || card.text, steps: card.steps || null, at: x.m, until: Model.untilFor(x.c.calendar, x.m, card.duration_min || 0) };
       if (test.auto) { S.advance = 30; }
     }
     if (modelOn()) {
@@ -1089,7 +1089,7 @@
       shown: cards.map(function (c) { return { o: c.option, a: isActive(c) }; }),
       picked: null, now: { option: id, text: text }, prev: before.prev, since: before.since, source: test.minutes !== null ? "test" : "live"
     });
-    S.activity = { option: id, label: text, steps: null, at: x.m, until: x.m + 15 };
+    S.activity = { option: id, label: text, steps: null, at: x.m, until: Model.untilFor(x.c.calendar, x.m, 15) };
     ui.sheet = null; ui.now = false; ui.draft = "";
     saveAll();
     render();
