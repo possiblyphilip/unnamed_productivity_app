@@ -37,6 +37,19 @@ function dynamo(table) {
       } while (key);
       return out;
     },
+    // Items whose sort key lies between two values (both included), oldest first.
+    async range(pk, from, to) {
+      const out = []; let key;
+      do {
+        const r = await doc.send(new QueryCommand({
+          TableName: table, ExclusiveStartKey: key,
+          KeyConditionExpression: "pk = :p AND sk BETWEEN :a AND :b",
+          ExpressionAttributeValues: { ":p": pk, ":a": from, ":b": to }
+        }));
+        out.push(...r.Items); key = r.LastEvaluatedKey;
+      } while (key);
+      return out;
+    },
     async query(pk, prefix) {
       const out = []; let key;
       do {

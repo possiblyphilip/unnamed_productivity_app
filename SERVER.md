@@ -77,6 +77,8 @@ One table, `uc-data`, partition key `pk`, sort key `sk`. All of a user's data sh
 | `CAL#google` | KMS-encrypted refresh token, status, last sync |
 | `CALDAY#<date>` | cached events for that day |
 | `IMP#<t0>#<id>` | one impression record from `js/log.js`. The id makes re-uploads idempotent |
+| `SCREEN#<t>#<root id>` | every card of a screen the model wrote (id, label, minutes, kind, goal, bank option, which screen it is on), saved when `POST /v1/next` succeeds. No card text, steps or reasons. Kept indefinitely |
+| `HISTSUM` | rolling counts of everything older than the detail window (most picked, shown and never picked, turned down, kinds, hours), the time of the last impression folded in, and the history start it was made for. Kept under `HISTSUM#<start>` when a new history starts |
 | `LEARNED` | learner output (lens relevance by slice), the log position it used, `computed_at` |
 | `NOTE#<t>` | typed notes and day modes |
 
@@ -159,6 +161,19 @@ A later re-interview produces a new bank version, not an overwrite.
 ## Model-written screens (`POST /v1/next`)
 
 Why: the deterministic planner's output feels stale and does not react to what was just picked. This path replaces the planner's card choice with a model. It supersedes "Bundles are not stored / the planner is deterministic" for screens made this way: model output is not reproducible, so the server does not try to rebuild it.
+
+### History (what the model knows of earlier screens)
+
+The phone's `today` and `recent` lists are kept, but the server now also reads its own record, so a cleared phone, a second device or a new browser does not start the model blind.
+
+- **Saved:** each screen that goes out is stored as a `SCREEN#` item. The phone's impression log (`IMP#`, from `POST /log`) says what happened to each set of cards. The two join on card id.
+- **Read on every `POST /next`:** the last 36 hours go in as one line per screen (time, what was picked with its minutes and kind, what was turned down or swapped out, what was passed over), at most 4,000 characters, oldest lines dropped first. Older records are folded once into `HISTSUM` (at most 2,000 per request, oldest first) and go in as a short paragraph of at most 1,800 characters. Both sit in the day part of the prompt, after the intake, so the cached part is unchanged.
+- **Today without the phone:** picks and turn-downs from today that the phone did not send are added to `today`, so they are not offered again.
+- **Outcomes** are read from the clock, not reported: a pick is "moved on after about N of M min" when the next pick or "what I am doing now" came in under 80% of the card's minutes, and "gave it its time" when it came within the card's minutes plus half an hour. Otherwise nothing is said. The app has no done or abandoned button.
+- **Missing pieces degrade:** a card whose screen was not saved is named from the bank if it is a bank option, otherwise it is "a card no longer on record". Test-mode impressions and screens glanced at for under 3 seconds with nothing done are left out. If reading history fails, the model gets what the phone sent.
+- **Retention:** kept indefinitely, on purpose. Card names are more personal than ids, so nothing here is returned by any `GET`. Admin only: `get-history`, `new-life-epoch` and `delete-history` in `server/admin.js`.
+- **A new start in life:** `new-life-epoch <user>` sets `history_since` on `PROFILE`. Records before it are not read in detail or counted, the old summary is kept as `HISTSUM#<old start>`, and nothing is deleted. The planned "rewrite my About me" feature should call the same step.
+- **Known limits:** a phone offline for more than 36 hours uploads impressions that are already in the summary's past and are not counted; two `POST /next` requests at the same moment can count the same impressions twice in the summary.
 
 ### Decisions (from the design interview, 2026-11-29)
 

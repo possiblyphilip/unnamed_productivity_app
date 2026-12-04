@@ -2,6 +2,7 @@
 // POST /v1/next: ask a model for the next screen (and a child screen for each card on it), then let screen.js
 // decide what is fit to send to the app. See SERVER.md, "Model-written screens".
 const S = require("./screen");
+const H = require("./history");
 
 const MAX_BANK_OPTIONS = 150;
 const MAX_NOTES = 40;
@@ -28,6 +29,7 @@ const SYSTEM_RULES = [
   "About what you are given:",
   "- The INTAKE INTERVIEW is what the person said about themselves, in their own words. Use it to understand their goals, routines, constraints, what they like and want to avoid, and how long things really take. Do not quote it back, do not diagnose, and do not turn anything in it into a health claim.",
   "- NOTES are things they typed to the app, each with the time it was written. Newest matter most, and a note beats the interview where they disagree. A note about how they felt (tired, sore, low) fades within a day. A note about plans or a standing preference lasts until it plausibly ends. A note that says to avoid or stop something means do not offer it. A note marked with a declined card is the reason they turned that card down: do not offer it again today, and be careful with things like it.",
+  "- HISTORY is what actually happened on earlier screens, oldest first: what they picked (with the minutes the card said and, when it can be told, whether they moved on early), what they turned down or swapped out, and what was in front of them and passed over. history_before_that sums up everything older. Use it to see what they choose and what they skip, to vary things, and to avoid what they keep passing over, but a thing passed over once is not a rule. Never repeat history back to them.",
   "- If they have been marked off-plan today (sick, travelling, a big day, a rough day), plan for that."
 ].join("\n");
 
@@ -77,10 +79,7 @@ function profileView(bank) {
 // Stable text goes first (rules, bank, profile) so it can be cached; the day follows.
 const MAX_INTAKE_CHARS = 150000;
 
-// "2026-11-28 14:05" in the person's own time zone.
-function stamp(t, tz) {
-  try { return new Date(t).toLocaleString("sv-SE", { timeZone: tz || "UTC" }).slice(0, 16); } catch (e) { return new Date(t).toISOString().slice(0, 16); }
-}
+const stamp = H.stamp;
 function notesView(notes, tz) {
   return notes.map((n) => "[" + stamp(n.t, tz) + "]" + (n.kind === "reason" ? " (reason for declining " + (n.about ? "card " + n.about : "a card") + ")" : "") + " " + n.text).join("\n");
 }
@@ -111,6 +110,8 @@ function buildPrompt(req, bank, extra) {
     context: req.context, lenses: req.lenses, today_so_far: req.today,
     recently_shown_last_days: req.recent.shown, recently_picked: req.recent.picked, recently_declined: req.recent.declined
   };
+  if (x.history && x.history.lines.length) { day.history = x.history.lines; }
+  if (x.history && x.history.summary) { day.history_before_that = x.history.summary; }
   const notes = x.notes && x.notes.length ? "NOTES (oldest first):\n" + notesView(x.notes, x.tz) + "\n\n" : "";
   return { system, prompt: notes + "THE DAY\n" + JSON.stringify(day) + "\n\nWrite the screen for " + req.now + ".", byId: bv.byId };
 }
@@ -200,16 +201,30 @@ function bankFallback(byId, req, ctx) {
   return built.bundle;
 }
 
+// Adds server-known events to the phone's `today`, skipping any whose pick or declines the phone already reported.
+function mergeToday(phone, server) {
+  const have = new Set();
+  for (const t of phone) { if (t.picked) { have.add(S.norm(t.picked.label)); } for (const d of t.declined || []) { have.add(S.norm(d.label)); } }
+  const add = server.filter((e) => ![].concat(e.picked ? [e.picked.label] : [], (e.declined || []).map((d) => d.label)).every((l) => have.has(S.norm(l))));
+  const all = phone.concat(add);
+  // By time of day, ties and untimed events in the order they came.
+  return all.map((e, i) => ({ e, i })).sort((a, b) => ((a.e.t || "") < (b.e.t || "") ? -1 : (a.e.t || "") > (b.e.t || "") ? 1 : a.i - b.i)).map((x) => x.e);
+}
+
 // deps: { llm({system, prompt, schema, maxTokens}) -> {text, usage}, log }
 function makeNext(deps) {
   const log = deps.log || ((o) => console.log(JSON.stringify(o)));
   // intake: the interview transcript text. notes: stored notes (already shaped). tz: the person's time zone.
-  return async function next({ bank, body, intake, notes, tz }) {
+  return async function next({ bank, body, intake, notes, tz, history }) {
     const c = S.cleanRequest(body);
     if (c.error) { return { status: 400, body: { error: c.error } }; }
     const req = c.req;
     const allNotes = mergeNotes(S.cleanNotes(notes, 200), req.notes, MAX_NOTES);
-    const p = buildPrompt(req, bank, { intake, notes: allNotes, tz });
+    // What the server has of the person's earlier screens. Picks and turn-downs from today that the phone did not send
+    // (cleared storage, a second device) join `today`, so they are not offered again.
+    const hist = history && Array.isArray(history.entries) ? { lines: H.detailLines(history.entries, tz), summary: history.summary || "" } : null;
+    if (hist) { req.today = mergeToday(req.today, H.todayEvents(history.entries, req.day, tz)); }
+    const p = buildPrompt(req, bank, { intake, notes: allNotes, tz, history: hist });
     const ctx = { day: req.day, nowMin: S.mins(req.now), calendar: req.context.calendar, buffer: req.buffer, bank: p.byId, banned: S.bannedToday(req) };
 
     // Asks the model whether each card makes sense for the time left. Returns { flagged: [card id], reasons: [text] },
@@ -264,7 +279,7 @@ function makeNext(deps) {
             const copy = JSON.parse(JSON.stringify(built.bundle));
             if (prune(copy, chk.flagged)) { built.bundle = copy; }
           }
-          log({ evt: "next", ok: true, attempts, flagged, intake_chars: intake ? Math.min(String(intake).length, MAX_INTAKE_CHARS) : 0, notes: allNotes.length, tokens_in: usageIn, tokens_out: usageOut, cards: Object.keys(built.bundle.cards).length, dropped: built.problems.length });
+          log({ evt: "next", ok: true, attempts, flagged, intake_chars: intake ? Math.min(String(intake).length, MAX_INTAKE_CHARS) : 0, notes: allNotes.length, history_lines: hist ? hist.lines.length : 0, tokens_in: usageIn, tokens_out: usageOut, cards: Object.keys(built.bundle.cards).length, dropped: built.problems.length });
           return { status: 200, body: Object.assign({ generated_at: new Date().toISOString() }, built.bundle) };
         }
       }

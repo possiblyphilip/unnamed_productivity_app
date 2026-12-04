@@ -68,6 +68,38 @@ function makeHandler(deps) {
   const store = deps.store, G = require("./google");
   const now = deps.now || Date.now, fetchFn = deps.fetchFn || fetch;
   const nextFn = deps.llm ? require("./next").makeNext({ llm: deps.llm, log: deps.log }) : null;
+  // Items under `prefix` (IMP#, SCREEN#) whose time, padded into the sort key, is from..to. Oldest first.
+  async function range(pk, prefix, from, to) {
+    if (from > to) { return []; }
+    const a = prefix + pad(Math.max(0, from)), b = prefix + pad(to) + "#\uffff";
+    if (store.range) { return store.range(pk, a, b); }
+    return (await store.query(pk, prefix)).filter((i) => i.sk >= a && i.sk <= b).sort((x, y) => (x.sk < y.sk ? -1 : 1));
+  }
+  // What the model reads of the person's earlier screens: screen by screen for the last day and a half, and a rolling
+  // summary of everything before that (server/history.js). Only records from `history_since` on count, so a big change
+  // of life can start the history again without deleting it. Any failure leaves the model with what the phone sends.
+  async function loadHistory(pk, p, bank, tz) {
+    try {
+      const H = require("./history"), nowMs = now(), since = p.history_since || 0;
+      const labels = {}, byId = bank ? require("./next").bankView(bank).byId : {};
+      Object.keys(byId).forEach((id) => { labels[id] = byId[id].label || byId[id].text; });
+      const winStart = Math.max(nowMs - H.DETAIL_MS, since);
+      const imps = (await range(pk, "IMP#", winStart, nowMs + 60000)).map((i) => i.rec);
+      const screens = await range(pk, "SCREEN#", winStart - H.SCREEN_LEAD_MS, nowMs + 60000);
+      const entries = H.withOutcomes(H.entries(imps, H.cardIndex(screens), labels));
+      let sum = await store.get(pk, "HISTSUM");
+      if (!sum || sum.since !== since) { sum = H.emptySummary(since); }
+      // Fold what has aged out of the window into the summary, oldest first and a bounded amount per request.
+      const old = (await range(pk, "IMP#", Math.max(sum.upto + 1, since), winStart - 1)).map((i) => i.rec).slice(0, H.FOLD_MAX);
+      if (old.length) {
+        const oldScreens = await range(pk, "SCREEN#", old[0].t0 - H.SCREEN_LEAD_MS, old[old.length - 1].t0 + 60000);
+        sum = H.foldSummary(sum, H.entries(old, H.cardIndex(oldScreens), labels), tz);
+        sum.upto = Math.max(sum.upto, old[old.length - 1].t0);
+        await store.put(Object.assign({}, sum, { pk, sk: "HISTSUM", updated: nowMs }));
+      }
+      return { entries, summary: H.renderSummary(sum, tz) };
+    } catch (e) { console.log(JSON.stringify({ evt: "history", ok: false, error: String(e.message || e).slice(0, 80) })); return null; }
+  }
   // Notes from the last two weeks, oldest first. The model judges which still apply.
   async function recentNotes(pk) {
     const cutoff = now() - NOTE_DAYS * 24 * 3600 * 1000;
@@ -233,7 +265,13 @@ function makeHandler(deps) {
       const row = p.bank_version ? await store.get(pk, bankSk(p.bank_version)) : null;
       const intake = await store.get(pk, "INTAKE");
       const notes = await recentNotes(pk);
-      const r = await nextFn({ bank: row ? row.bank : null, body, intake: intake ? intake.text : "", notes, tz: p.tz || "America/Los_Angeles" });
+      const tz = p.tz || "America/Los_Angeles";
+      const history = await loadHistory(pk, p, row ? row.bank : null, tz);
+      const r = await nextFn({ bank: row ? row.bank : null, body, intake: intake ? intake.text : "", notes, tz, history });
+      // Keep the cards of every screen that goes out, so a later pick can be read back by name.
+      if (r.status === 200 && r.body && r.body.nodes) {
+        try { await store.put(require("./history").screenItem(user, r.body, now())); } catch (e) { console.log(JSON.stringify({ evt: "screen_save", ok: false })); }
+      }
       return json(r.status, r.body);
     },
     // The interview transcript, kept as text so the model can read the person's own words (SERVER.md, "Model-written

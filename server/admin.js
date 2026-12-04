@@ -6,6 +6,9 @@
 //   node server/admin.js revoke <token>
 //   node server/admin.js set-intake <user id> <file>   (replaces)   |   add-intake <user id> <file>   (adds)
 //   node server/admin.js get-intake <user id> <file>   (saves the stored text to a file; refuses to overwrite one)
+//   get-history <user id> <file>   (saves what the model reads of earlier screens, newest 14 days, as text; refuses to overwrite)
+//   new-life-epoch <user id>       (history before now stops being read in detail or counted; nothing is deleted)
+//   delete-history <user id> <YYYY-MM-DD>   (permanently deletes saved screens and impressions before that date, and the summary)
 // Needs UC_API (the function URL) and, for setup links, UC_APP (where the app is hosted).
 // The SDK is not installed locally: run `npm i --no-save @aws-sdk/client-dynamodb @aws-sdk/lib-dynamodb` once in server/.
 const crypto = require("crypto");
@@ -59,5 +62,38 @@ async function device(user) {
     if (fs.existsSync(process.argv[4])) { throw new Error("that file already exists: choose a new name"); }
     fs.writeFileSync(process.argv[4], row.text, { mode: 0o600 });
     console.log("saved", row.text.length, "characters to", process.argv[4]);
-  } else { console.error("usage: add-user <name> | add-device <user id> | revoke <token> | set-intake <user id> <file> | add-intake <user id> <file> | get-intake <user id> <file>"); process.exit(2); }
+  } else if (cmd === "get-history" && arg && process.argv[4]) {
+    // The same join the model reads, as plain text, so you can see what it was told. Prints only the size.
+    const fs = require("fs"), H = require("./history");
+    if (fs.existsSync(process.argv[4])) { throw new Error("that file already exists: choose a new name"); }
+    const pk = "USER#" + arg, p = await store.get(pk, "PROFILE");
+    if (!p) { throw new Error("no such user id"); }
+    const tz = p.tz || "America/Los_Angeles", to = Date.now(), from = Math.max(to - 14 * 24 * 3600 * 1000, p.history_since || 0);
+    const pad = (n) => String(Math.max(0, Math.floor(n))).padStart(13, "0");
+    const rows = (prefix, a, b) => store.range(pk, prefix + pad(a), prefix + pad(b) + "#\uffff");
+    const imps = (await rows("IMP#", from, to)).map((i) => i.rec), screens = await rows("SCREEN#", from - H.SCREEN_LEAD_MS, to);
+    const list = H.withOutcomes(H.entries(imps, H.cardIndex(screens), {}));
+    const sum = await store.get(pk, "HISTSUM");
+    const text = H.renderSummary(sum, tz) + "\n\n" + list.map((e) => H.stamp(e.t, tz) + " " + JSON.stringify(e)).join("\n") + "\n";
+    fs.writeFileSync(process.argv[4], text, { mode: 0o600 });
+    console.log("saved", list.length, "screens to", process.argv[4]);
+  } else if (cmd === "new-life-epoch" && arg) {
+    // Starts the history again from now. The old summary is kept under HISTSUM#<old start>; raw items stay.
+    const pk = "USER#" + arg, p = await store.get(pk, "PROFILE");
+    if (!p) { throw new Error("no such user id"); }
+    const old = await store.get(pk, "HISTSUM");
+    if (old) { await store.put(Object.assign({}, old, { sk: "HISTSUM#" + String(old.since || 0).padStart(13, "0") })); await store.del(pk, "HISTSUM"); }
+    await store.update(pk, "PROFILE", { history_since: Date.now() });
+    console.log("history now starts", new Date().toISOString());
+  } else if (cmd === "delete-history" && arg && /^\d{4}-\d{2}-\d{2}$/.test(process.argv[4] || "")) {
+    const pk = "USER#" + arg, before = Date.parse(process.argv[4] + "T00:00:00Z");
+    if (!(await store.get(pk, "PROFILE"))) { throw new Error("no such user id"); }
+    let n = 0;
+    for (const prefix of ["IMP#", "SCREEN#"]) {
+      const rows = await store.range(pk, prefix, prefix + String(before).padStart(13, "0"));
+      for (const r of rows) { await store.del(r.pk, r.sk); n++; }
+    }
+    await store.del(pk, "HISTSUM");
+    console.log("deleted", n, "items and the summary (it is rebuilt from what is left)");
+  } else { console.error("usage: add-user <name> | add-device <user id> | revoke <token> | set-intake <user id> <file> | add-intake <user id> <file> | get-intake <user id> <file> | get-history <user id> <file> | new-life-epoch <user id> | delete-history <user id> <YYYY-MM-DD>"); process.exit(2); }
 })().catch((e) => { console.error(e.message); process.exit(1); });
