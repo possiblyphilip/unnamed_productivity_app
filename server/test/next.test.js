@@ -34,7 +34,7 @@ const llmOf = (...replies) => {
   return f;
 };
 const silent = () => {};
-async function run(reply, b, bk) { const llm = llmOf(reply); const r = await makeNext({ llm, log: silent })({ bank: bk === undefined ? bank : bk, body: body(b) }); return { r, llm }; }
+async function run(reply, b, bk) { const llm = llmOf(reply); const r = await makeNext({ llm, log: silent, broadFirst: false })({ bank: bk === undefined ? bank : bk, body: body(b) }); return { r, llm }; }
 const root = (r) => r.body.nodes[r.body.root];
 const labels = (r, n) => (n || root(r)).cards.map((id) => r.body.cards[id].label);
 
@@ -138,7 +138,7 @@ test("the bundle can be walked by js/model.js", async () => {
 
 test("an unusable reply is retried once, with the reasons", async () => {
   const llm = llmOf(screen([card({ label: "Too long", duration_min: 200 })]), screen([card({ label: "Ok", duration_min: 10 })]));
-  const r = await makeNext({ llm, log: silent })({ bank, body: body() });
+  const r = await makeNext({ llm, log: silent, broadFirst: false })({ bank, body: body() });
   assert.equal(r.status, 200);
   assert.equal(llm.calls.length, 2);
   assert.match(llm.calls[1].prompt, /rejected/);
@@ -149,9 +149,9 @@ test("an unusable reply is retried once, with the reasons", async () => {
 test("invalid JSON twice with nothing in the bank gives no_valid_screen, a thrown error gives model_unavailable, and nothing personal is logged", async () => {
   const logs = [];
   const log = (o) => logs.push(JSON.stringify(o));
-  let r = await makeNext({ llm: llmOf("not json", "{{"), log })({ bank: { options: [], profile: {} }, body: body({ context: { calendar: [{ start: "12:30", end: "13:30", title: "Private thing" }] } }) });
+  let r = await makeNext({ llm: llmOf("not json", "{{"), log, broadFirst: false })({ bank: { options: [], profile: {} }, body: body({ context: { calendar: [{ start: "12:30", end: "13:30", title: "Private thing" }] } }) });
   assert.equal(r.status, 502); assert.equal(r.body.error, "no_valid_screen");
-  r = await makeNext({ llm: llmOf(new Error("gemini 429 RESOURCE_EXHAUSTED")), log })({ bank, body: body() });
+  r = await makeNext({ llm: llmOf(new Error("gemini 429 RESOURCE_EXHAUSTED")), log, broadFirst: false })({ bank, body: body() });
   assert.equal(r.status, 502); assert.equal(r.body.error, "model_unavailable");
   assert.ok(logs.every((l) => !/Private thing|Walk round/.test(l)));
 });
@@ -167,7 +167,7 @@ test("the prompt carries the free time, the bank and the day, and not retired op
 
 test("bad requests are refused before any model call", async () => {
   const llm = llmOf(screen([card()]));
-  const next = makeNext({ llm, log: silent });
+  const next = makeNext({ llm, log: silent, broadFirst: false });
   for (const b of [null, { day: "x", now: "11:30" }, { day: "2026-11-13", now: "25:00" }, body({ buffer_min: 500 })]) {
     assert.equal((await next({ bank, body: b })).status, 400);
   }
@@ -198,7 +198,7 @@ async function route(deps, b) {
   await store.put({ pk: "USER#kyra", sk: "PROFILE", name: "kyra", bank_version: 1 });
   await store.put({ pk: "USER#kyra", sk: "BANK#00000001", version: 1, bank });
   await store.put({ pk: "DEVICE#" + hash(TOKEN), sk: "DEVICE", user: "kyra" });
-  const h = makeHandler(Object.assign({ store }, deps));
+  const h = makeHandler(Object.assign({ store, broadFirst: false }, deps));
   return h({ requestContext: { http: { method: "POST", path: "/v1/next" } }, headers: { Authorization: "Bearer " + TOKEN }, body: JSON.stringify(b) });
 }
 test("POST /v1/next: 503 without a model, 200 with the stored bank, 400 on a bad request", async () => {
@@ -218,7 +218,7 @@ const noteAt = (t, text, o) => Object.assign({ t, text, kind: "note" }, o || {})
 test("the intake transcript goes into the stable part of the prompt, before the bank, and notes into the day part", async () => {
   const llm = llmOf(screen([card()]));
   const t = Date.UTC(2026, 10, 13, 16, 5); // 08:05 in Los Angeles
-  await makeNext({ llm, log: silent })({ bank, body: body(), intake: intakeText, notes: [noteAt(t, "My back is sore today.")], tz: "America/Los_Angeles" });
+  await makeNext({ llm, log: silent, broadFirst: false })({ bank, body: body(), intake: intakeText, notes: [noteAt(t, "My back is sore today.")], tz: "America/Los_Angeles" });
   const c = llm.calls[0];
   assert.ok(c.system.includes("write most mornings"));
   assert.ok(c.system.indexOf("INTAKE INTERVIEW") < c.system.indexOf("THE PERSON'S BANK"));
@@ -229,7 +229,7 @@ test("the intake transcript goes into the stable part of the prompt, before the 
 
 test("no transcript and no notes: neither section appears", async () => {
   const llm = llmOf(screen([card()]));
-  await makeNext({ llm, log: silent })({ bank, body: body() });
+  await makeNext({ llm, log: silent, broadFirst: false })({ bank, body: body() });
   assert.ok(!llm.calls[0].system.includes("INTAKE INTERVIEW (the"));
   assert.ok(!llm.calls[0].prompt.includes("NOTES (oldest"));
 });
@@ -238,7 +238,7 @@ test("a note typed a moment ago, sent with the request, is merged with stored no
   const llm = llmOf(screen([card()]));
   const stored = [noteAt(2000, "second"), noteAt(1000, "first")];
   const sent = [noteAt(2000, "second"), noteAt(3000, "typed just now", { kind: "reason", about: "walk" })];
-  await makeNext({ llm, log: silent })({ bank, body: body({ notes: sent }), notes: stored, tz: "UTC" });
+  await makeNext({ llm, log: silent, broadFirst: false })({ bank, body: body({ notes: sent }), notes: stored, tz: "UTC" });
   const p = llm.calls[0].prompt;
   assert.ok(p.indexOf("first") < p.indexOf("second") && p.indexOf("second") < p.indexOf("typed just now"));
   assert.equal(p.split("second").length - 1, 1);
@@ -250,7 +250,7 @@ test("notes are capped at the newest 40, trimmed, and stripped of markup", async
   const many = [];
   for (let i = 1; i <= 60; i++) { many.push(noteAt(i * 1000, "n" + i)); }
   many.push(noteAt(99000, "<b>bold</b> " + "x".repeat(2000)));
-  await makeNext({ llm, log: silent })({ bank, body: body(), notes: many, tz: "UTC" });
+  await makeNext({ llm, log: silent, broadFirst: false })({ bank, body: body(), notes: many, tz: "UTC" });
   const p = llm.calls[0].prompt;
   assert.ok(!p.includes("] n1\n") && p.includes("] n60"));
   assert.equal((p.match(/\n?\[1970-/g) || []).length, 40);
@@ -259,7 +259,7 @@ test("notes are capped at the newest 40, trimmed, and stripped of markup", async
 
 test("an oversized transcript is cut to the prompt limit", async () => {
   const llm = llmOf(screen([card()]));
-  await makeNext({ llm, log: silent })({ bank, body: body(), intake: "a".repeat(200000) });
+  await makeNext({ llm, log: silent, broadFirst: false })({ bank, body: body(), intake: "a".repeat(200000) });
   assert.ok(llm.calls[0].system.length < 150000 + 20000);
 });
 
@@ -270,7 +270,7 @@ async function routeWith(deps, setup) {
   await store.put({ pk: "USER#kyra", sk: "BANK#00000001", version: 1, bank });
   await store.put({ pk: "DEVICE#" + hash(TOKEN), sk: "DEVICE", user: "kyra" });
   await store.put({ pk: "USER#bob", sk: "INTAKE", text: "BOB SECRET", chars: 10, updated: 1 });
-  const h = makeHandler(Object.assign({ store }, deps));
+  const h = makeHandler(Object.assign({ store, broadFirst: false }, deps));
   const call = (method, path, b) => h({ requestContext: { http: { method, path } }, headers: { Authorization: "Bearer " + TOKEN }, body: b === undefined ? undefined : JSON.stringify(b) });
   return { call, store, s };
 }
@@ -339,7 +339,7 @@ test("POST /v1/notes is idempotent, validated, bumps the profile version, and /v
 
 test("a calendar event with no usable start and end is skipped, not an error", async () => {
   const llm = llmOf(screen([card({ label: "Fits", duration_min: 50 })]));
-  const r = await makeNext({ llm, log: silent })({ bank, body: body({ context: { calendar: [{ start: "13:00", end: "12:00" }, { start: "00:00", end: "24:00" }, { start: "12:30", end: "13:30", title: "Appointment" }] } }) });
+  const r = await makeNext({ llm, log: silent, broadFirst: false })({ bank, body: body({ context: { calendar: [{ start: "13:00", end: "12:00" }, { start: "00:00", end: "24:00" }, { start: "12:30", end: "13:30", title: "Appointment" }] } }) });
   assert.equal(r.status, 200);
   assert.match(llm.calls[0].prompt, /"free_minutes_now":60/);
 });
@@ -369,7 +369,7 @@ const flagN = (...ns) => () => ({ checks: ns.map((n) => ({ n, makes_sense: false
 
 test("self-check: every card goes to the checker with its start time, free minutes and the event", async () => {
   const llm = llmOf(screen([card({ label: "One", duration_min: 20 }), card({ label: "Two", duration_min: 20 })]));
-  const r = await makeNext({ llm, log: silent })({ bank, body: body() });
+  const r = await makeNext({ llm, log: silent, broadFirst: false })({ bank, body: body() });
   assert.equal(r.status, 200);
   assert.equal(llm.reviewCalls.length, 1);
   assert.match(llm.reviewCalls[0].prompt, /1\. starts 11:30, 60 min free \(until 12:30 "Appointment"\)/);
@@ -382,7 +382,7 @@ test("self-check: flagged cards make the writer try again, told why, and the new
     screen([card({ label: "Reply to one email", duration_min: 10 })])
   );
   llm.review = (a, n) => n === 1 ? flagN(1)() : { checks: [] };
-  const r = await makeNext({ llm, log: silent })({ bank, body: body() });
+  const r = await makeNext({ llm, log: silent, broadFirst: false })({ bank, body: body() });
   assert.equal(r.status, 200);
   assert.equal(llm.calls.length, 2);
   assert.match(llm.calls[1].prompt, /Software project/);
@@ -394,7 +394,7 @@ test("self-check: still flagged on the second try, the flagged cards are dropped
   const two = () => screen([card({ label: "Yard work", duration_min: 40 }), card({ label: "Tidy desk", duration_min: 10 })]);
   const llm = llmOf(two(), two());
   llm.review = flagN(1);
-  const r = await makeNext({ llm, log: silent })({ bank, body: body() });
+  const r = await makeNext({ llm, log: silent, broadFirst: false })({ bank, body: body() });
   assert.equal(r.status, 200);
   assert.deepEqual(labels(r), ["Tidy desk"]);
 });
@@ -402,7 +402,7 @@ test("self-check: still flagged on the second try, the flagged cards are dropped
 test("self-check: if every first-screen card is flagged twice, the screen still goes out rather than an error", async () => {
   const llm = llmOf(screen([card({ label: "Only one", duration_min: 20 })]));
   llm.review = flagN(1);
-  const r = await makeNext({ llm, log: silent })({ bank, body: body() });
+  const r = await makeNext({ llm, log: silent, broadFirst: false })({ bank, body: body() });
   assert.equal(r.status, 200);
   assert.deepEqual(labels(r), ["Only one"]);
 });
@@ -413,7 +413,7 @@ test("self-check: a flagged card on a child screen is dropped with its place, an
   const llm = llmOf(top);
   // item 1 is the root card, items 2 and 3 are the child's cards
   llm.review = flagN(2);
-  const r = await makeNext({ llm, log: silent })({ bank, body: body() });
+  const r = await makeNext({ llm, log: silent, broadFirst: false })({ bank, body: body() });
   assert.equal(r.status, 200);
   const child = r.body.nodes[root(r).children["picked:" + root(r).cards[0]]];
   assert.deepEqual(labels(r, child), ["Kid good"]);
@@ -422,11 +422,11 @@ test("self-check: a flagged card on a child screen is dropped with its place, an
 test("self-check: a checker that fails or answers rubbish never blocks the screen", async () => {
   const llm = llmOf(screen([card({ label: "Fine", duration_min: 10 })]));
   llm.review = () => ({ nonsense: true });
-  const r1 = await makeNext({ llm, log: silent })({ bank, body: body() });
+  const r1 = await makeNext({ llm, log: silent, broadFirst: false })({ bank, body: body() });
   assert.equal(r1.status, 200);
   const llm2 = llmOf(screen([card({ label: "Fine", duration_min: 10 })]));
   llm2.review = () => { throw new Error("down"); };
-  const r2 = await makeNext({ llm: llm2, log: silent })({ bank, body: body() });
+  const r2 = await makeNext({ llm: llm2, log: silent, broadFirst: false })({ bank, body: body() });
   assert.equal(r2.status, 200);
   assert.deepEqual(labels(r2), ["Fine"]);
 });
@@ -434,7 +434,7 @@ test("self-check: a checker that fails or answers rubbish never blocks the scree
 test("self-check: a child screen is checked against the card picked to reach it, the first against today's picks", async () => {
   const kid = screen([card({ label: "Kid", duration_min: 10 })]);
   const llm = llmOf(screen([card({ label: "Top", text: "Go for a short run", duration_min: 10, next: kid })]));
-  const r = await makeNext({ llm, log: silent })({ bank, body: body({ today: [{ t: "09:00", picked: { label: "Coffee" } }] }) });
+  const r = await makeNext({ llm, log: silent, broadFirst: false })({ bank, body: body({ today: [{ t: "09:00", picked: { label: "Coffee" } }] }) });
   assert.equal(r.status, 200);
   const p = llm.reviewCalls[0].prompt;
   assert.match(p, /1\. .*earlier today: 09:00 Coffee/);
@@ -447,7 +447,7 @@ test("fallback: when the model twice writes only cards that do not fit, cards fr
   // 11:30 with an event at 12:30: 60 free, 10 buffer, 50 usable. Every model card is 90 minutes.
   const tooLong = screen([card({ label: "Huge", duration_min: 90 })]);
   const logs = [];
-  const r = await makeNext({ llm: llmOf(tooLong, tooLong), log: (o) => logs.push(o) })({ bank, body: body() });
+  const r = await makeNext({ llm: llmOf(tooLong, tooLong), log: (o) => logs.push(o), broadFirst: false })({ bank, body: body() });
   assert.equal(r.status, 200);
   const got = labels(r);
   assert.ok(got.length >= 1 && got.every((l) => ["Walk round the block", "Stretch hips and hamstrings", "Therapy session notes"].includes(l)));
@@ -461,7 +461,7 @@ test("fallback: when the model twice writes only cards that do not fit, cards fr
 test("fallback: a bank option too long for the time is not offered, and nothing fitting still gives an error", async () => {
   const tooLong = screen([card({ label: "Huge", duration_min: 90 })]);
   // 11:30, event at 11:50: 20 free, 10 usable. The shortest bank option is 15.
-  const r = await makeNext({ llm: llmOf(tooLong, tooLong), log: silent })({ bank, body: body({ context: { calendar: [{ start: "11:50", end: "12:30", title: "Soon" }] } }) });
+  const r = await makeNext({ llm: llmOf(tooLong, tooLong), log: silent, broadFirst: false })({ bank, body: body({ context: { calendar: [{ start: "11:50", end: "12:30", title: "Soon" }] } }) });
   assert.equal(r.status, 502);
   assert.equal(r.body.error, "no_valid_screen");
 });
@@ -474,7 +474,7 @@ test("the prompt tells the model how many minutes are usable", async () => {
 test("inside an event: the writer is told to suit the event, and the checker is told to flag anything that takes them away", async () => {
   // 12:32 with an event 12:30 to 13:30: inside, 58 free, no buffer.
   const llm = llmOf(screen([card({ label: "Say hello", duration_min: 5 })]));
-  const r = await makeNext({ llm, log: silent })({ bank, body: body({ now: "12:32", context: { calendar: [{ start: "12:30", end: "13:30", title: "Gingerbread house" }] } }) });
+  const r = await makeNext({ llm, log: silent, broadFirst: false })({ bank, body: body({ now: "12:32", context: { calendar: [{ start: "12:30", end: "13:30", title: "Gingerbread house" }] } }) });
   assert.equal(r.status, 200);
   assert.match(llm.calls[0].system, /inside_event is true the person is at that event/);
   assert.match(llm.calls[0].prompt, /"inside_event":true/);
@@ -484,7 +484,7 @@ test("inside an event: the writer is told to suit the event, and the checker is 
 
 test("too few usable minutes: a quiet screen, no model call, and the app can walk it", async () => {
   const llm = llmOf(screen([card({ label: "Never asked" })]));
-  const run2 = (b) => makeNext({ llm, log: silent })({ bank, body: body(b) });
+  const run2 = (b) => makeNext({ llm, log: silent, broadFirst: false })({ bank, body: body(b) });
   // 12:25 with an event at 12:30 and a 10 minute buffer: 5 free, nothing usable.
   const r = await run2({ now: "12:25", context: { calendar: [{ start: "12:30", end: "13:30", title: "Appointment" }] } });
   assert.equal(r.status, 200);
@@ -508,4 +508,63 @@ test("too few usable minutes: a quiet screen, no model call, and the app can wal
   const r5 = await run2({ now: "12:00", context: { calendar: [{ start: "12:30", end: "13:30", title: "Appointment" }] } });
   assert.equal(llm.calls.length, 1);
   assert.equal(r5.status, 200);
+});
+
+// ---- broad first: categories, narrower screens, the path ----
+const cat = (label, o) => Object.assign({ text: label, label, category: true, duration_min: 0, kind: "variation", source: "invented", why: "A broad direction for now." }, o);
+test("categories: no minutes, not fitted, opens is set, and the narrower screen is reachable", async () => {
+  const active = cat("Something active");
+  active.next = screen([cat("Light movement"), card({ label: "Stretch", duration_min: 10 })], "Active");
+  const slow = cat("Something slow");
+  slow.next = screen([card({ label: "Do a puzzle", duration_min: 15 })]);
+  const { r } = await run(screen([active, slow, cat("Morning routine")]), { now: "12:25", context: { calendar: [{ start: "14:00", end: "15:00", title: "x" }] } });
+  assert.equal(r.status, 200);
+  const first = root(r).cards.map((id) => r.body.cards[id]);
+  assert.deepEqual(first.map((c) => [c.label, c.opens, c.duration_min]), [["Something active", true, 0], ["Something slow", true, 0], ["Morning routine", true, 0]]);
+  const child = r.body.nodes[root(r).children["picked:" + first[0].id]];
+  assert.equal(child.title, "Active");
+  assert.deepEqual(child.cards.map((id) => [r.body.cards[id].label, r.body.cards[id].opens]), [["Light movement", true], ["Stretch", false]]);
+  assert.equal(Model.advance(r.body, {}, Model.mins("12:25")).cards.length, 3);
+});
+
+test("categories may repeat after being turned down today; actions may not", async () => {
+  const llm = llmOf(screen([cat("Something active"), card({ label: "Coffee" })]));
+  const r = await makeNext({ llm, log: silent, broadFirst: false })({ bank, body: body({ today: [{ t: "09:00", declined: [{ label: "Something active" }, { label: "Coffee" }] }] }) });
+  assert.deepEqual(labels(r), ["Something active"]);
+});
+
+test("the start of a stretch must be broad: specific cards are sent back once, then accepted", async () => {
+  const bad = screen([card({ label: "Run" }), card({ label: "Yard work" })]);
+  const good = screen([cat("Something active"), cat("Something slow")]);
+  const llm = llmOf(bad, good);
+  let r = await makeNext({ llm, log: silent })({ bank, body: body() });
+  assert.equal(llm.calls.length, 2);
+  assert.match(llm.calls[1].prompt, /must be 3 or 4 broad categories/);
+  assert.deepEqual(labels(r), ["Something active", "Something slow"]);
+  const llm2 = llmOf(bad);
+  r = await makeNext({ llm: llm2, log: silent })({ bank, body: body() });
+  assert.equal(llm2.calls.length, 2);
+  assert.deepEqual(labels(r), ["Run", "Yard work"]);
+});
+
+test("path: the choices made on the way down go into the prompt, and a narrower screen is not forced to be broad", async () => {
+  const llm = llmOf(screen([card({ label: "Walk", duration_min: 20 }), card({ label: "Pace the house", duration_min: 10 })]));
+  const r = await makeNext({ llm, log: silent })({ bank, body: body({ path: ["Something active", "Light movement", "<b>x</b>"] }) });
+  assert.equal(llm.calls.length, 1);
+  assert.deepEqual(labels(r), ["Walk", "Pace the house"]);
+  const prompt = llm.calls[0].prompt;
+  assert.match(prompt, /Something active > Light movement > x/);
+  assert.match(prompt, /narrows "x"/);
+  assert.deepEqual(JSON.parse(prompt.slice(prompt.indexOf("THE DAY\n") + 8, prompt.indexOf("\n\nThey have chosen"))).path_chosen, ["Something active", "Light movement", "x"]);
+  assert.match(llm.calls[0].system, /BROAD FIRST/);
+});
+
+test("the self-check is not asked about categories", async () => {
+  const active = cat("Something active");
+  active.next = screen([card({ label: "Stretch", text: "Stretch for ten", duration_min: 10 })]);
+  const llm = llmOf(screen([active, cat("Something slow")]));
+  await makeNext({ llm, log: silent })({ bank, body: body() });
+  assert.equal(llm.reviewCalls.length, 1);
+  assert.doesNotMatch(llm.reviewCalls[0].prompt, /Something active|Something slow/);
+  assert.match(llm.reviewCalls[0].prompt, /Stretch for ten/);
 });

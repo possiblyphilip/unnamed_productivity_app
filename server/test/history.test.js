@@ -87,7 +87,7 @@ async function setup(opts) {
     if (a.schema && a.schema.properties && a.schema.properties.checks) { return { text: JSON.stringify({ checks: [] }), usage: { in: 1, out: 1 } }; }
     prompts.push(a.prompt); return { text: replies.shift() || reply(["Fresh thing"]), usage: { in: 1, out: 1 } };
   };
-  const h = makeHandler({ store: s, llm, log: () => {}, now: () => nowMs });
+  const h = makeHandler({ store: s, llm, log: () => {}, now: () => nowMs, broadFirst: false });
   const call = (method, path, body) => h({ requestContext: { http: { method, path } }, headers: { Authorization: "Bearer " + TOKEN }, body: body === undefined ? undefined : JSON.stringify(body) });
   const next = (b) => call("POST", "/v1/next", Object.assign({ day: "2026-12-03", now: "09:00", context: { calendar: [] } }, b));
   return { s, call, next, prompts, setNow: (t) => { nowMs = t; }, reply: (...r) => { replies = r; } };
@@ -166,4 +166,26 @@ test("if the history cannot be read the model still gets a screen", async () => 
   x.s.range = async () => { throw new Error("boom"); };
   assert.equal((await x.next({})).statusCode, 200);
   assert.equal(dayOf(x.prompts[0]).history, undefined);
+});
+
+test("opening a direction is navigation: it is not a pick for outcomes, today's list or the summary", () => {
+  const b = bundle(["Something active", "Walk"], 5);
+  b.cards.c50.opens = true;
+  const idx = H.cardIndex([H.screenItem("kyra", b, T0)]);
+  const imps = [
+    imp("p", T0, ["c50"], [{ t: T0 + 1000, type: "tap", card: "c50" }]),
+    imp("q", T0 + 2 * MIN, ["c51"], [{ t: T0 + 2 * MIN + 1000, type: "tap", card: "c51" }]),
+    imp("r", T0 + 40 * MIN, ["c51"], [{ t: T0 + 40 * MIN + 1000, type: "tap", card: "c51" }])
+  ];
+  const list = H.withOutcomes(H.entries(imps, idx, {}));
+  assert.equal(list[0].picked.category, true);
+  assert.equal(list[1].picked.outcome, "gave it its time", "opening a direction 1 second earlier did not count as moving on");
+  assert.match(H.detailLines(list, "UTC")[0], /opened the direction "Something active"/);
+  assert.deepEqual(H.todayEvents(list.slice(0, 1), "2026-12-03", "UTC"), []);
+  const sum = H.foldSummary(null, list, "UTC");
+  assert.equal(sum.picked["Something active"], undefined);
+  assert.equal(sum.opened["Something active"].n, 1, "directions are counted on their own");
+  assert.match(H.renderSummary(sum, "UTC"), /Broad directions opened most: Something active x1/);
+  assert.equal(H.foldSummary({ upto: 0, n: 0, first: null, days: {}, picked: {}, passed: {}, declined: {}, kinds: {}, hours: new Array(24).fill(0) }, list, "UTC").opened["Something active"].n, 1, "a summary stored before this existed still folds");
+  assert.equal(sum.picked["Walk"].n, 2);
 });

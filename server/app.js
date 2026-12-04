@@ -67,7 +67,7 @@ const redirect = (url) => ({ statusCode: 302, headers: { location: url, "cache-c
 function makeHandler(deps) {
   const store = deps.store, G = require("./google");
   const now = deps.now || Date.now, fetchFn = deps.fetchFn || fetch;
-  const nextFn = deps.llm ? require("./next").makeNext({ llm: deps.llm, log: deps.log }) : null;
+  const nextFn = deps.llm ? require("./next").makeNext({ llm: deps.llm, log: deps.log, broadFirst: deps.broadFirst }) : null;
   // Items under `prefix` (IMP#, SCREEN#) whose time, padded into the sort key, is from..to. Oldest first.
   async function range(pk, prefix, from, to) {
     if (from > to) { return []; }

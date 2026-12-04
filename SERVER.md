@@ -175,6 +175,8 @@ The phone's `today` and `recent` lists are kept, but the server now also reads i
 - **A new start in life:** `new-life-epoch <user>` sets `history_since` on `PROFILE`. Records before it are not read in detail or counted, the old summary is kept as `HISTSUM#<old start>`, and nothing is deleted. The planned "rewrite my About me" feature should call the same step.
 - **Known limits:** a phone offline for more than 36 hours uploads impressions that are already in the summary's past and are not counted; two `POST /next` requests at the same moment can count the same impressions twice in the summary.
 
+**Broad first (2026-12-04).** No fixed tree: the model chooses the categories. A card with `category: true` is a broad direction ("Something active"). It has no minutes, is not fitted to the free time, may be offered again after being turned down, and sets `opens` so picking it opens a screen and is not an activity. The first screen of a stretch is 3 or 4 categories that suit the person's context; if specific cards come back the server asks once more, then sends what it got. Each of the first four cards still comes with its next screen written in the same call, so the second level is already on the phone when a category is picked. For a category that screen narrows it (sub-categories while it is wide, actions once the direction is clear). For an action it is the screen after it, which goes back to broad. From the third level down the phone has no screen ready, so it asks again and sends `path`, the categories chosen so far (up to 6, cleared by an action or 30 minutes), and the model writes the screen that narrows the last one. History records a category pick as "opened the direction" in the detail lines, and counts them on their own in the summary ("Broad directions opened most"). They are not picks for outcomes or today's list. Going back up a level is not supported yet.
+
 **Tiny gaps.** When the usable minutes (free minutes minus the buffer, or the minutes left inside an event) are under 5, `POST /next` does not ask the model. It returns a screen with no cards and one line of text, which the app shows as a still card: "Get ready for <event>" before an event, "Nearly time to wrap up here" inside one, "Nothing needed right now" at the end of the day. Such a screen is not saved as a `SCREEN#` item.
 
 ### Decisions (from the design interview, 2026-11-29)
@@ -184,7 +186,7 @@ The phone's `today` and `recent` lists are kept, but the server now also reads i
 | What is stale | Same cards repeat; the next set ignores what was just done |
 | Latency | One call per pick writes the next screen plus a child screen for each card on it, so taps are instant. Children of cards that are not picked are thrown away |
 | What the model may write | Choose from the bank, reword, or invent. Every card says which (`source`) |
-| Structure | The model decides each screen. No fixed funnel |
+| Structure | The model decides each screen. No fixed funnel, but the start of a stretch is always broad (updated 2026-12-04, from Kyra: too specific too soon is restrictive) |
 | Lenses | Creative constraints. The card's "why this" (`lens_note`) names the lens plainly |
 | Never | Health or medical claims |
 | Adaptation | Today's picks and declines, plus recent days, plus a deliberate share of unfamiliar cards |

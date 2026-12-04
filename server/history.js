@@ -28,7 +28,7 @@ function screenItem(user, bundle, t) {
   }
   for (const cid of Object.keys(bundle.cards)) {
     const c = bundle.cards[cid], tg = c.tags || {};
-    cards[cid] = { l: c.label, d: c.duration_min, k: tg.kind || null, g: tg.goal || null, o: /^(gen|added):/.test(c.option || "") ? null : c.option };
+    cards[cid] = { l: c.label, d: c.duration_min, k: tg.kind || null, g: tg.goal || null, o: /^(gen|added):/.test(c.option || "") ? null : c.option, c: c.opens ? 1 : 0 };
   }
   return { pk: "USER#" + user, sk: "SCREEN#" + String(Math.floor(t)).padStart(13, "0") + "#" + bundle.root, t, root: bundle.root, nodes, cards };
 }
@@ -62,7 +62,7 @@ function entries(imps, idx, bankLabel) {
     const e = { t: r.t0, day: r.day || null, dwell };
     if (pickEv) {
       const m = idx[pickEv.card] || {}, l = name(pickEv.card);
-      e.picked = { card: pickEv.card, label: l, option: pickEv.option || m.o || null, dur: m.d || null, kind: m.k || null, at: pickEv.t || r.t0 };
+      e.picked = { card: pickEv.card, category: !!m.c, label: l, option: pickEv.option || m.o || null, dur: m.d || null, kind: m.k || null, at: pickEv.t || r.t0 };
     }
     if (nowEv) { e.now = { text: S.clean(nowEv.text, 80) || null, at: nowEv.t || r.t0 }; }
     e.declined = lab(decl); e.replaced = lab(repl);
@@ -80,10 +80,10 @@ function entries(imps, idx, bankLabel) {
 // against the minutes the card said it takes. It is a reading, not a report: nothing in the app says "done".
 function withOutcomes(list) {
   const acts = [];
-  list.forEach((e) => { if (e.picked) { acts.push(e.picked.at); } if (e.now) { acts.push(e.now.at); } });
+  list.forEach((e) => { if (e.picked && !e.picked.category) { acts.push(e.picked.at); } if (e.now) { acts.push(e.now.at); } });
   acts.sort((a, b) => a - b);
   list.forEach((e) => {
-    if (!e.picked || !e.picked.dur) { return; }
+    if (!e.picked || e.picked.category || !e.picked.dur) { return; }
     const next = acts.find((a) => a > e.picked.at);
     if (next === undefined) { return; }
     const gap = Math.round((next - e.picked.at) / 60000);
@@ -97,7 +97,8 @@ const list = (a, n) => a.slice(0, n).map((x) => '"' + x + '"').join(", ") + (a.l
 
 function lineOf(e, tz) {
   const bits = [];
-  if (e.picked) {
+  if (e.picked && e.picked.category) { bits.push("opened the direction " + (e.picked.label ? '"' + e.picked.label + '"' : "a card no longer on record")); }
+  else if (e.picked) {
     bits.push("picked " + (e.picked.label ? '"' + e.picked.label + '"' : "a card no longer on record") + (e.picked.dur || e.picked.kind ? " (" + [e.picked.dur ? e.picked.dur + " min" : null, e.picked.kind].filter(Boolean).join(", ") + ")" : "") + (e.picked.outcome ? ", " + e.picked.outcome : ""));
   }
   if (e.now) { bits.push("said they were doing" + (e.now.text ? ': "' + e.now.text + '"' : " something of their own")); }
@@ -120,10 +121,10 @@ function detailLines(list_, tz) {
 function todayEvents(list_, day, tz) {
   const out = [];
   for (const e of list_) {
-    if (e.day !== day || (!e.picked && !e.declined.length)) { continue; }
+    if (e.day !== day || ((!e.picked || e.picked.category) && !e.declined.length)) { continue; }
     const hm = stamp(e.t, tz).slice(11, 16);
     const ev = { t: /^\d{2}:\d{2}$/.test(hm) ? hm : null };
-    if (e.picked && e.picked.label) { ev.picked = { label: e.picked.label, option: e.picked.option }; }
+    if (e.picked && !e.picked.category && e.picked.label) { ev.picked = { label: e.picked.label, option: e.picked.option }; }
     if (e.declined.length) { ev.declined = e.declined.map((l) => ({ label: l, option: null, reason: null })); }
     if (ev.picked || ev.declined) { out.push(ev); }
   }
@@ -131,7 +132,7 @@ function todayEvents(list_, day, tz) {
 }
 
 // ---- the rolling summary of everything older than the detail window ----
-function emptySummary(since) { return { since: since || 0, upto: 0, n: 0, first: null, days: {}, picked: {}, passed: {}, declined: {}, kinds: {}, hours: new Array(24).fill(0) }; }
+function emptySummary(since) { return { since: since || 0, upto: 0, n: 0, first: null, days: {}, picked: {}, opened: {}, passed: {}, declined: {}, kinds: {}, hours: new Array(24).fill(0) }; }
 
 function bump(map, label, t) { const m = map[label] = map[label] || { n: 0, last: 0 }; m.n++; m.last = Math.max(m.last, t); }
 function prune(map) {
@@ -148,7 +149,9 @@ function foldSummary(sum, list_, tz) {
     if (e.t <= s.upto) { continue; }
     s.n++; s.upto = e.t; s.first = s.first || e.t;
     const day = stamp(e.t, tz).slice(0, 10); s.days[day] = 1;
-    if (e.picked) {
+    s.opened = s.opened || {};
+    if (e.picked && e.picked.category && e.picked.label) { bump(s.opened, e.picked.label, e.t); }
+    if (e.picked && !e.picked.category) {
       if (e.picked.label) { bump(s.picked, e.picked.label, e.t); }
       if (e.picked.kind) { s.kinds[e.picked.kind] = (s.kinds[e.picked.kind] || 0) + 1; }
       s.hours[Number(stamp(e.t, tz).slice(11, 13)) || 0]++;
@@ -156,7 +159,7 @@ function foldSummary(sum, list_, tz) {
     e.ignored.forEach((l) => bump(s.passed, l, e.t));
     e.declined.concat(e.replaced).forEach((l) => bump(s.declined, l, e.t));
   }
-  prune(s.picked); prune(s.passed); prune(s.declined);
+  prune(s.picked); prune(s.opened); prune(s.passed); prune(s.declined);
   return s;
 }
 
@@ -166,6 +169,8 @@ function renderSummary(s, tz) {
   const parts = ["Before that: " + s.n + " screens acted on or looked at over " + Object.keys(s.days).length + " days, from " + stamp(s.first, tz).slice(0, 10) + " to " + stamp(s.upto, tz).slice(0, 10) + "."];
   const p = top(s.picked, 15);
   if (p.length) { parts.push("Picked most: " + p.map((l) => l + " x" + s.picked[l].n + " (last " + stamp(s.picked[l].last, tz).slice(0, 10) + ")").join(", ") + "."); }
+  const op = top(s.opened || {}, 12);
+  if (op.length) { parts.push("Broad directions opened most: " + op.map((l) => l + " x" + s.opened[l].n).join(", ") + "."); }
   const ig = top(s.passed, 12, (l) => s.passed[l].n >= 3 && !s.picked[l]);
   if (ig.length) { parts.push("Shown several times and never picked: " + ig.map((l) => l + " x" + s.passed[l].n).join(", ") + "."); }
   const dc = top(s.declined, 10);

@@ -80,6 +80,17 @@
     });
     return out;
   }
+  // The broad directions picked on the way down to the screen being asked for, oldest first. An action clears it, and
+  // so does half an hour of nothing.
+  function modelPath() {
+    var p = S.model && S.model.path;
+    return p && nowMin() - p.at <= 30 ? p.labels : [];
+  }
+  function setModelPath(label, m) {
+    S.model = S.model || { events: [] };
+    var cur = label ? (modelPath().concat([label])).slice(-6) : [];
+    S.model.path = cur.length ? { labels: cur, at: m } : null;
+  }
   // The time the next screen is for: now, or when what was just picked ends.
   function modelNow(m) { return S.activity && S.activity.until > m ? S.activity.until : m; }
   function modelBody(m) {
@@ -90,6 +101,7 @@
       lenses: Object.keys(st).map(function (id) { return { name: id, state: lensText(id, c) }; }),
       today: ((S.model && S.model.events) || []).map(function (e) { var o = { t: Model.hhmm(e.m) }; if (e.picked) { o.picked = e.picked; } if (e.declined) { o.declined = e.declined; } return o; }),
       recent: modelRecent(),
+      path: modelPath(),
       notes: Sync.notesPending()
     };
   }
@@ -101,7 +113,7 @@
       if (seq !== M.seq) { return; }
       M.bundle = b; M.loading = false; M.error = "";
       S.cursor = { node: b.root, setAt: nowMin() };
-      b.nodes[b.root].cards.forEach(function (id) { noteRecent("shown", b.cards[id].label); });
+      b.nodes[b.root].cards.forEach(function (id) { if (!b.cards[id].opens) { noteRecent("shown", b.cards[id].label); } });
       saveAll(); ui.enterOnce = true; render();
     }, function (e) {
       if (seq !== M.seq) { return; }
@@ -956,7 +968,8 @@
         var plabel = card.label || card.text;
         recordModel({ picked: { label: plabel, option: modelOption(card) } }, x.m);
         noteRecent("picked", plabel);
-      }
+        setModelPath(null, x.m);
+      } else { setModelPath(card.label || card.text, x.m); }
       // A first-screen pick has its next screen already. Anything else asks the server again.
       if (!child) { M.bundle = null; S.cursor = null; }
       else { S.cursor = { node: child, setAt: x.m }; }

@@ -62,8 +62,11 @@ function cleanCard(raw, ctx, free, buffer) {
   const label = frag(clean(raw.label, LIMITS.label)), text = frag(clean(raw.text, LIMITS.text));
   const name = label || text.slice(0, 30) || "(unnamed)";
   if (!text || !label) { return { problem: name + ": missing text or label" }; }
-  const dur = Math.round(Number(raw.duration_min));
-  if (!(dur >= LIMITS.minDur && dur <= LIMITS.maxDur)) { return { problem: name + ": no usable duration" }; }
+  // A category is a broad direction ("Something active"). Picking it opens a narrower screen; it is not an activity, so it
+  // has no minutes, is not fitted to the free time, and may be offered again after it was turned down.
+  const isCat = raw.category === true;
+  const dur = isCat ? 0 : Math.round(Number(raw.duration_min));
+  if (!isCat && !(dur >= LIMITS.minDur && dur <= LIMITS.maxDur)) { return { problem: name + ": no usable duration" }; }
 
   let source = typeof raw.source === "string" ? raw.source.trim() : "";
   let option, bankOpt = null;
@@ -75,13 +78,13 @@ function cleanCard(raw, ctx, free, buffer) {
     option = id;
   } else { return { problem: name + ": source must be 'invented' or 'bank:<id>'" }; }
 
-  if (ctx.banned.has(norm(label)) || (option && ctx.banned.has("bank:" + option))) { return { problem: name + ": already picked or declined today" }; }
+  if (!isCat && (ctx.banned.has(norm(label)) || (option && ctx.banned.has("bank:" + option)))) { return { problem: name + ": already picked or declined today" }; }
   if (ctx.seen.has(norm(label)) || (option && ctx.seen.has("bank:" + option))) { return { problem: name + ": repeated on this screen" }; }
 
-  const steps = (Array.isArray(raw.steps) ? raw.steps : []).slice(0, LIMITS.steps).map((s) => frag(clean(s, LIMITS.step))).filter(Boolean);
+  const steps = isCat ? [] : (Array.isArray(raw.steps) ? raw.steps : []).slice(0, LIMITS.steps).map((s) => frag(clean(s, LIMITS.step))).filter(Boolean);
   const why = sent(clean(raw.why, LIMITS.why)) || null, lensNote = sent(clean(raw.lens_note, LIMITS.lens_note)) || null;
   let sv = null;
-  if (raw.short_version && typeof raw.short_version === "object") {
+  if (!isCat && raw.short_version && typeof raw.short_version === "object") {
     const st = frag(clean(raw.short_version.text, LIMITS.text)), sd = Math.round(Number(raw.short_version.duration_min));
     if (st && sd >= LIMITS.minDur && sd < dur) { sv = { text: st, duration_min: sd }; }
   }
@@ -96,8 +99,9 @@ function cleanCard(raw, ctx, free, buffer) {
   const goal = clean(raw.goal, LIMITS.goal) || null;
   const card = {
     option, text, label, duration_min: dur, steps: steps.length ? steps : null, short_version: sv,
-    kind: KINDS.indexOf(raw.kind) === -1 ? "variation" : raw.kind, goal, why, lens_note: lensNote, novel: !option
+    kind: KINDS.indexOf(raw.kind) === -1 ? "variation" : raw.kind, goal, why, lens_note: lensNote, novel: !option, category: isCat
   };
+  if (isCat) { return { card }; }
   const fitted = fit(card, free, buffer);
   if (!fitted) { return { problem: name + ": does not fit (" + dur + " min plus " + buffer + " buffer, " + free + " free)" }; }
   return { card: fitted };
@@ -139,7 +143,7 @@ function build(raw, ctx) {
       const id = sid([ctx.day, path, String(nowMin), norm(k.card.label)]);
       cards[id] = {
         id, option: k.card.option || "gen:" + id, text: k.card.text, label: k.card.label, duration_min: k.card.duration_min,
-        steps: k.card.steps, opens: false, duration_known: true, short_version: k.card.short_version,
+        steps: k.card.steps, opens: !!k.card.category, duration_known: true, short_version: k.card.short_version,
         tags: { horizon: k.card.duration_min <= 30 ? "short" : k.card.duration_min <= 90 ? "medium" : "long", goal: k.card.goal, kind: k.card.kind, novel: k.card.novel },
         signal: null, why: k.card.why, lens_note: k.card.lens_note
       };
@@ -153,7 +157,8 @@ function build(raw, ctx) {
     if (path === "root") {
       for (const k of kept) {
         if (!k.rc.next) { continue; }
-        const c = screenNode(k.rc.next, nowMin + k.card.duration_min, new Set([...banned, norm(k.card.label)].concat(k.card.option ? ["bank:" + k.card.option] : [])), "root>" + k.id);
+        // A category is not done by picking it, so it adds nothing to what is banned and takes no time.
+        const c = screenNode(k.rc.next, nowMin + k.card.duration_min, k.card.category ? banned : new Set([...banned, norm(k.card.label)].concat(k.card.option ? ["bank:" + k.card.option] : [])), "root>" + k.id);
         if (c && c.cards.length) { node.children["picked:" + k.id] = c.id; }
         else if (c) { delete nodes[c.id]; }
       }
@@ -225,11 +230,13 @@ function cleanRequest(b) {
     }
     today.push(o);
   }
+  // The broad choices already made on the way down to this screen, oldest first.
+  const path = (Array.isArray(b.path) ? b.path.slice(0, 6) : []).map((x) => clean(typeof x === "string" ? x : x && x.label, LIMITS.label)).filter(Boolean);
   const buffer = b.buffer_min == null ? LIMITS.defaultBuffer : Number(b.buffer_min);
   if (!(buffer >= 0 && buffer <= 60)) { return { error: "buffer_min must be 0 to 60" }; }
   return {
     req: {
-      notes: cleanNotes(b.notes, 20), day_mode: clean(b.day_mode, 40) || null,
+      path, notes: cleanNotes(b.notes, 20), day_mode: clean(b.day_mode, 40) || null,
       day: b.day, now: b.now, buffer: Math.round(buffer), energy: ["low", "normal", "high"].indexOf(b.energy) === -1 ? null : b.energy,
       context: {
         place: clean(c.place && (c.place.band || c.place), 60) || null, sunrise: HHMM.test(c.sunrise || "") ? c.sunrise : null, sunset: HHMM.test(c.sunset || "") ? c.sunset : null,

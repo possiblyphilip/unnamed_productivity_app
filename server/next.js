@@ -10,11 +10,13 @@ const MAX_NOTES = 40;
 const SYSTEM_RULES = [
   "You write the next screen of a day-guide app for one person. Each screen offers a few things they could do now. They pick one, or turn them down. You will be told what they have picked and turned down today.",
   "",
-  "Write for someone who knows how to run their day: plain, short, no praise, no pep, no explaining on the card face. Broad on the first screen of a stretch, more specific once they have chosen a direction.",
+  "Write for someone who knows how to run their day: plain, short, no praise, no pep, no explaining on the card face. It is a choose-your-own-adventure: broad first, narrower with every choice, and a concrete thing to do only at the end.",
   "",
   "Rules:",
+  "- BROAD FIRST. When path is empty, this is the start of a stretch: offer 3 or 4 category cards (category: true), broad directions that make sense for this person now, given the time, the calendar, their energy, the lenses and what they have done today. Days are mixed, so keep them generic enough that anything could sit under one (for example a morning routine, something slow or lazy, something active, something that needs doing), never a specific activity. A category has no minutes: give duration_min 0, and a short label and text. Being too specific too soon is restrictive.",
+  "- NARROWER WITH EVERY CHOICE. The next screen of a category narrows it: still-broad sub-categories when it is wide (active: strength, stretching or yoga, cardio, light movement), concrete actions once the direction is clear enough that the person would know exactly what to do (light movement: a walk, pacing round the house). Categories stay broad, actions are specific, and each level is clearly more specific than the one above. When path is given, the person has chosen those directions in order; write the screen that narrows the last one and stay inside it.",
   "- Offer 3 or 4 cards on the screen, best first, then up to 3 more after them, held in reserve to stand in when the person replaces a card. Use the person's own bank where it fits (source \"bank:<id>\", you may reword); invent something new (source \"invented\") when nothing in the bank fits or the day has gone stale. At least one card on each screen should be something not offered in the last few days, if you can.",
-  "- Never offer anything on the 'picked or declined today' list, or anything already on the 'recently shown' list unless it is clearly right for now.",
+  "- Never offer an action that is on the 'picked or declined today' list, or on the 'recently shown' list unless it is clearly right for now. Categories are broad directions, not things done, so they may be offered again and again.",
   "- React to what was just picked: follow on from it, change pace, or move to something different, as a thoughtful person would.",
   "- duration_min is honest minutes start to finish. Every duration_min must be no more than usable_minutes_now (free minutes minus the buffer); count that before you write each card, and do the same for the screen that follows a pick. If a thing would not fit, give a short_version that does (the least that still counts) or leave it out.",
   "- Every card must make sense to start now and be finished, or usefully started, before the next calendar event. Do not offer open-ended things (a software project, yard work, a long run) as they are when the free time is short: offer a small bounded piece of it, or leave it out. A card is something to do, not a general idea.",
@@ -22,7 +24,7 @@ const SYSTEM_RULES = [
   "- No health or medical claims: never say what their body, cycle or condition needs, and never name symptoms, hormones, treatments or conditions.",
   "- Lenses are creative constraints, not predictions. When a lens shaped a card, say so plainly in lens_note (for example: Waxing moon, so something that starts a thing). Leave lens_note out when no lens shaped it.",
   "- why is one plain sentence on why this card now, shown only if they ask.",
-  "- next: for each of the first 4 cards (not the extras), write the screen that should follow if they pick it, as if the pick has been done and its duration has passed. Do not include the picked card again.",
+  "- next: for each of the first 4 cards (not the extras), write the screen that follows if they pick it. For a category that is the narrower screen that opens (they have chosen the direction, nothing has been done). For an action it is the screen that follows once it is done and its duration has passed, and that one goes back to broad categories. Do not include the picked card again.",
   "- Punctuation: text, label, steps and short_version.text are fragments, so no full stop at the end. why and lens_note are full sentences, so they end with a full stop.",
   "- Output JSON only, in the given schema.",
   "",
@@ -35,9 +37,10 @@ const SYSTEM_RULES = [
 
 const cardSchema = (withNext) => {
   const props = {
+    category: { type: "boolean", description: "true for a broad direction that opens a narrower screen when picked; false for something to do." },
     text: { type: "string", description: "What the person reads. One short line." },
     label: { type: "string", description: "Short name used in the top band after a pick." },
-    duration_min: { type: "integer", description: "Minutes, start to finish." },
+    duration_min: { type: "integer", description: "Minutes, start to finish. 0 for a category." },
     steps: { type: "array", items: { type: "string" }, description: "Optional ordered checklist." },
     short_version: { type: "object", properties: { text: { type: "string" }, duration_min: { type: "integer" } }, required: ["text", "duration_min"] },
     kind: { type: "string", enum: S.KINDS },
@@ -110,10 +113,11 @@ function buildPrompt(req, bank, extra) {
     context: req.context, lenses: req.lenses, today_so_far: req.today,
     recently_shown_last_days: req.recent.shown, recently_picked: req.recent.picked, recently_declined: req.recent.declined
   };
+  if (req.path.length) { day.path_chosen = req.path; }
   if (x.history && x.history.lines.length) { day.history = x.history.lines; }
   if (x.history && x.history.summary) { day.history_before_that = x.history.summary; }
   const notes = x.notes && x.notes.length ? "NOTES (oldest first):\n" + notesView(x.notes, x.tz) + "\n\n" : "";
-  return { system, prompt: notes + "THE DAY\n" + JSON.stringify(day) + "\n\nWrite the screen for " + req.now + ".", byId: bv.byId };
+  return { system, prompt: notes + "THE DAY\n" + JSON.stringify(day) + "\n\n" + (req.path.length ? "They have chosen, broad to narrow: " + req.path.join(" > ") + ". Write the screen that narrows \"" + req.path[req.path.length - 1] + "\" for " + req.now + "." : "Write the screen for " + req.now + ", starting with broad categories."), byId: bv.byId };
 }
 
 function parse(text) {
@@ -142,7 +146,7 @@ function reviewItems(bundle, calendar, today) {
   const rootNode = bundle.nodes[bundle.root];
   for (const link of Object.keys(rootNode.children)) {
     const c = bundle.cards[link.replace(/^picked:/, "")];
-    if (c && rootNode.children[link]) { before[rootNode.children[link]] = '"' + c.text + '" (' + c.duration_min + " min)"; }
+    if (c && !c.opens && rootNode.children[link]) { before[rootNode.children[link]] = '"' + c.text + '" (' + c.duration_min + " min)"; }
   }
   const picks = (today || []).filter((t) => t.picked).slice(-3).map((t) => (t.t ? t.t + " " : "") + t.picked.label);
   before[bundle.root] = picks.length ? "earlier today: " + picks.join("; ") : "";
@@ -151,7 +155,7 @@ function reviewItems(bundle, calendar, today) {
     const start = S.mins(node.window[0]);
     const f = S.freeMinutes(start, calendar);
     const ev = (calendar || []).find((e) => (f.during ? S.mins(e.end) === f.until : S.mins(e.start) === f.until));
-    for (const cid of node.cards) { items.push({ n: items.length + 1, nid, cid, start, f, ev, prev: before[nid] || "", card: bundle.cards[cid] }); }
+    for (const cid of node.cards) { if (bundle.cards[cid].opens) { continue; } items.push({ n: items.length + 1, nid, cid, start, f, ev, prev: before[nid] || "", card: bundle.cards[cid] }); }
   }
   return items;
 }
@@ -214,6 +218,7 @@ function mergeToday(phone, server) {
 // deps: { llm({system, prompt, schema, maxTokens}) -> {text, usage}, log }
 function makeNext(deps) {
   const log = deps.log || ((o) => console.log(JSON.stringify(o)));
+  const broadFirst = deps.broadFirst !== false;
   // intake: the interview transcript text. notes: stored notes (already shaped). tz: the person's time zone.
   return async function next({ bank, body, intake, notes, tz, history }) {
     const c = S.cleanRequest(body);
@@ -270,6 +275,13 @@ function makeNext(deps) {
         const built = S.build(raw, ctx);
         last = built.problems;
         if (built.bundle) {
+          // The start of a stretch must be broad. One retry; after that whatever came is sent.
+          const rn = built.bundle.nodes[built.bundle.root];
+          if (broadFirst && !req.path.length && attempts < 2 && rn.cards.filter((id) => built.bundle.cards[id].opens).length < 2) {
+            last = ["the first screen must be 3 or 4 broad categories (category: true, duration_min 0), not specific things to do"];
+            prompt = p.prompt + "\n\nYour previous screen was rejected. Reasons:\n- " + last.join("\n- ") + "\nWrite a new screen that fixes these.";
+            continue;
+          }
           let flagged = 0;
           const chk = await selfCheck(built.bundle);
           if (chk && chk.flagged.length) {
