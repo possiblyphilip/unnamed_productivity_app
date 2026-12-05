@@ -82,15 +82,15 @@ async function setup(opts) {
   const s = memStore(o.range);
   await s.put({ pk: "USER#kyra", sk: "PROFILE", name: "kyra", profile_version: 1, tz: "America/Los_Angeles", history_since: o.since });
   await s.put({ pk: "DEVICE#" + hash(TOKEN), sk: "DEVICE", user: "kyra" });
-  const prompts = []; let nowMs = o.now || T0, replies = [];
+  const prompts = [], systems = []; let nowMs = o.now || T0, replies = [];
   const llm = async (a) => {
     if (a.schema && a.schema.properties && a.schema.properties.checks) { return { text: JSON.stringify({ checks: [] }), usage: { in: 1, out: 1 } }; }
-    prompts.push(a.prompt); return { text: replies.shift() || reply(["Fresh thing"]), usage: { in: 1, out: 1 } };
+    prompts.push(a.prompt); systems.push(a.system || ""); return { text: replies.shift() || reply(["Fresh thing"]), usage: { in: 1, out: 1 } };
   };
   const h = makeHandler({ store: s, llm, log: () => {}, now: () => nowMs, broadFirst: false });
   const call = (method, path, body) => h({ requestContext: { http: { method, path } }, headers: { Authorization: "Bearer " + TOKEN }, body: body === undefined ? undefined : JSON.stringify(body) });
   const next = (b) => call("POST", "/v1/next", Object.assign({ day: "2026-12-03", now: "09:00", context: { calendar: [] } }, b));
-  return { s, call, next, prompts, setNow: (t) => { nowMs = t; }, reply: (...r) => { replies = r; } };
+  return { s, call, next, prompts, systems, setNow: (t) => { nowMs = t; }, reply: (...r) => { replies = r; } };
 }
 const dayOf = (p) => JSON.parse(p.slice(p.indexOf("THE DAY\n") + 8, p.indexOf("\n\nWrite the screen")));
 
@@ -188,4 +188,50 @@ test("opening a direction is navigation: it is not a pick for outcomes, today's 
   assert.match(H.renderSummary(sum, "UTC"), /Broad directions opened most: Something active x1/);
   assert.equal(H.foldSummary({ upto: 0, n: 0, first: null, days: {}, picked: {}, passed: {}, declined: {}, kinds: {}, hours: new Array(24).fill(0) }, list, "UTC").opened["Something active"].n, 1, "a summary stored before this existed still folds");
   assert.equal(sum.picked["Walk"].n, 2);
+});
+
+test("a card passed over on several screens today, and never picked, is listed with how often", () => {
+  const b = bundle(["Breakfast", "Walk", "Portfolio", "Messages"], 2);
+  const idx = H.cardIndex([H.screenItem("kyra", b, T0)]);
+  // c20 Breakfast, c21 Walk, c22 Portfolio, c23 Messages
+  const imps = [
+    imp("a", T0 + MIN, ["c20", "c21", "c22"], [{ t: T0 + 2 * MIN, type: "tap", card: "c22" }]),
+    imp("b", T0 + 4 * MIN, ["c20", "c21", "c23"], [{ t: T0 + 5 * MIN, type: "tap", card: "c21" }]),
+    imp("c", T0 + 7 * MIN, ["c20", "c23"], [{ t: T0 + 8 * MIN, type: "swipe_left", card: "c23" }]),
+    imp("d", T0 + 10 * MIN, ["c20"], [], { views: [[T0 + 10 * MIN, T0 + 10 * MIN + 500]] }) // glanced at: left out
+  ];
+  const list = H.entries(imps, idx, {});
+  const out = H.passedToday(list, "2026-12-03", "America/Los_Angeles");
+  assert.deepEqual(out, [{ card: "Breakfast", passed_over_screens: 3, last_at: "09:07" }]);
+  // Walk and Portfolio were picked, Messages was turned down, and Walk/Messages were each passed over only once or twice.
+  assert.deepEqual(H.passedToday(list, "2026-12-04", "UTC"), [], "another day starts clean");
+});
+
+test("one pass is not listed, and a card picked later in the day comes off the list", () => {
+  const b = bundle(["Breakfast", "Walk"], 3);
+  const idx = H.cardIndex([H.screenItem("kyra", b, T0)]);
+  const once = H.entries([imp("a", T0 + MIN, ["c30", "c31"], [{ t: T0 + 2 * MIN, type: "tap", card: "c31" }])], idx, {});
+  assert.deepEqual(H.passedToday(once, "2026-12-03", "UTC"), []);
+  const imps = [
+    imp("a", T0 + MIN, ["c30", "c31"], [{ t: T0 + 2 * MIN, type: "tap", card: "c31" }]),
+    imp("b", T0 + 4 * MIN, ["c30", "c31"], [{ t: T0 + 5 * MIN, type: "tap", card: "c31" }]),
+    imp("c", T0 + 7 * MIN, ["c30"], [{ t: T0 + 8 * MIN, type: "tap", card: "c30" }])
+  ];
+  assert.deepEqual(H.passedToday(H.entries(imps, idx, {}), "2026-12-03", "UTC"), []);
+});
+
+test("the prompt carries the repeatedly passed cards, and the rule that says what to do with them", async () => {
+  const x = await setup({ range: true });
+  x.reply(reply(["Breakfast", "Walk", "Portfolio"]));
+  const r1 = await x.next({ now: "09:00" });
+  const sent = JSON.parse(r1.body), ids = sent.nodes[sent.root].cards;
+  const evs = (card) => [{ t: T0 + 3000, type: "tap", card }];
+  const mk = (id, t, pick) => imp(id, t, ids, evs(pick), { day: "2026-12-03", cards: ids.map((c, i) => ({ card: c, option: "gen:" + c, pos: i, onScreen: true })) });
+  await x.call("POST", "/v1/log", { impressions: [mk("a", T0 + MIN, ids[1]), mk("b", T0 + 3 * MIN, ids[2])] });
+  x.setNow(T0 + 6 * MIN);
+  await x.next({ now: "09:06" });
+  const p = x.prompts[x.prompts.length - 1];
+  const day = dayOf(p);
+  assert.deepEqual(day.repeatedly_passed_today, [{ card: "Breakfast", passed_over_screens: 2, last_at: "09:03" }]);
+  assert.match(x.systems[x.systems.length - 1], /repeatedly_passed_today lists cards/);
 });

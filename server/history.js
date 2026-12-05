@@ -116,6 +116,26 @@ function detailLines(list_, tz) {
   return lines;
 }
 
+// Cards that were in front of the person on several screens today and were never picked, opened, turned down or
+// swapped out. One pass is nothing; the same card passed over again and again is the person saying "not now" (or "already
+// done") without a word, and the model cannot count that from separate lines. Each label counts once per screen.
+const PASSED_MIN = 2;      // screens a card must have been passed over on, today, before it is listed
+const PASSED_MAX = 8;      // the most labels listed
+function passedToday(list_, day, tz) {
+  const key = (l) => S.norm(l);
+  const used = new Set(), n = {}, last = {}, name = {};
+  for (const e of list_) {
+    if (e.day !== day) { continue; }
+    if (e.picked && e.picked.label) { used.add(key(e.picked.label)); }
+    e.declined.concat(e.replaced).forEach((l) => used.add(key(l)));
+    new Set(e.ignored.map(key)).forEach((k) => { n[k] = (n[k] || 0) + 1; last[k] = e.t; });
+    e.ignored.forEach((l) => { name[key(l)] = l; });
+  }
+  return Object.keys(n).filter((k) => k && n[k] >= PASSED_MIN && !used.has(k))
+    .sort((a, b) => n[b] - n[a] || last[b] - last[a]).slice(0, PASSED_MAX)
+    .map((k) => ({ card: name[k], passed_over_screens: n[k], last_at: stamp(last[k], tz).slice(11, 16) }));
+}
+
 // Events for today that the phone did not send (its storage was cleared, or a second device), shaped like `today` in
 // the request, so "already picked or declined today" holds whichever device asked.
 function todayEvents(list_, day, tz) {
@@ -182,4 +202,4 @@ function renderSummary(s, tz) {
   return parts.join(" ").slice(0, SUMMARY_MAX_CHARS);
 }
 
-module.exports = { DETAIL_MS, FOLD_MAX, SCREEN_LEAD_MS, screenItem, cardIndex, entries, withOutcomes, detailLines, todayEvents, emptySummary, foldSummary, renderSummary, stamp };
+module.exports = { DETAIL_MS, FOLD_MAX, SCREEN_LEAD_MS, screenItem, cardIndex, entries, withOutcomes, detailLines, passedToday, todayEvents, emptySummary, foldSummary, renderSummary, stamp };

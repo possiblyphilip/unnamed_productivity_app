@@ -32,6 +32,7 @@ const SYSTEM_RULES = [
   "- The INTAKE INTERVIEW is what the person said about themselves, in their own words. Use it to understand their goals, routines, constraints, what they like and want to avoid, and how long things really take. Do not quote it back, do not diagnose, and do not turn anything in it into a health claim.",
   "- NOTES are things they typed to the app, each with the time it was written. Newest matter most, and a note beats the interview where they disagree. A note about how they felt (tired, sore, low) fades within a day. A note about plans or a standing preference lasts until it plausibly ends. A note that says to avoid or stop something means do not offer it. A note marked with a declined card is the reason they turned that card down: do not offer it again today, and be careful with things like it.",
   "- HISTORY is what actually happened on earlier screens, oldest first: what they picked (with the minutes the card said and, when it can be told, whether they moved on early), what they turned down or swapped out, and what was in front of them and passed over. history_before_that sums up everything older. Use it to see what they choose and what they skip, to vary things, and to avoid what they keep passing over, but a thing passed over once is not a rule. Never repeat history back to them.",
+  "- repeatedly_passed_today lists cards that were on screen several times today and never picked, turned down or opened, with how many screens and when last. Passing again and again is a quiet no: it usually means not now, not wanted, or already done. Do not put those cards on this screen. Write something different in their place, close in purpose if the need is real (a different meal, a different kind of movement), without hinting that it is a replacement. Bring one back only when something has plainly changed since the last pass (hours later, a gap in the calendar, a note) and then say what changed in its why. A card passed over only once is not on this list and is not a rule.",
   "- If they have been marked off-plan today (sick, travelling, a big day, a rough day), plan for that."
 ].join("\n");
 
@@ -116,6 +117,7 @@ function buildPrompt(req, bank, extra) {
   if (req.path.length) { day.path_chosen = req.path; }
   if (x.history && x.history.lines.length) { day.history = x.history.lines; }
   if (x.history && x.history.summary) { day.history_before_that = x.history.summary; }
+  if (x.history && x.history.passed && x.history.passed.length) { day.repeatedly_passed_today = x.history.passed; }
   const notes = x.notes && x.notes.length ? "NOTES (oldest first):\n" + notesView(x.notes, x.tz) + "\n\n" : "";
   return { system, prompt: notes + "THE DAY\n" + JSON.stringify(day) + "\n\n" + (req.path.length ? "They have chosen, broad to narrow: " + req.path.join(" > ") + ". Write the screen that narrows \"" + req.path[req.path.length - 1] + "\" for " + req.now + "." : "Write the screen for " + req.now + ", starting with broad categories."), byId: bv.byId };
 }
@@ -234,7 +236,7 @@ function makeNext(deps) {
     const allNotes = mergeNotes(S.cleanNotes(notes, 200), req.notes, MAX_NOTES);
     // What the server has of the person's earlier screens. Picks and turn-downs from today that the phone did not send
     // (cleared storage, a second device) join `today`, so they are not offered again.
-    const hist = history && Array.isArray(history.entries) ? { lines: H.detailLines(history.entries, tz), summary: history.summary || "" } : null;
+    const hist = history && Array.isArray(history.entries) ? { lines: H.detailLines(history.entries, tz), summary: history.summary || "", passed: H.passedToday(history.entries, req.day, tz) } : null;
     if (hist) { req.today = mergeToday(req.today, H.todayEvents(history.entries, req.day, tz)); }
     const p = buildPrompt(req, bank, { intake, notes: allNotes, tz, history: hist });
     const ctx = { day: req.day, nowMin: S.mins(req.now), calendar: req.context.calendar, buffer: req.buffer, bank: p.byId, banned: S.bannedToday(req) };
