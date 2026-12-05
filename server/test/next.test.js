@@ -591,3 +591,15 @@ test("an activity never runs past the next calendar event, and inside an event i
   assert.equal(Model.untilFor([], m("09:00"), 15), m("09:15"));
   assert.equal(Model.untilFor([{ start: "10:00", end: "10:00" }], m("09:50"), 30), m("10:20"), "an empty event is ignored");
 });
+
+test("a direction turned down or swapped out in the last 90 minutes is not offered again, an older one may be", async () => {
+  const reply2 = screen([cat("Relax"), cat("Move"), cat("Housekeeping"), cat("Eat"), cat("Social"), cat("Create"), cat("Errands")]);
+  const at = (t) => ({ today: [{ t, declined: [{ label: "Move" }, { label: "Relax" }] }], now: "12:00" });
+  let r = await makeNext({ llm: llmOf(reply2), log: silent })({ bank, body: body(at("11:00")) });
+  assert.deepEqual(labels(r), ["Housekeeping", "Eat", "Social", "Create", "Errands"]);
+  r = await makeNext({ llm: llmOf(reply2), log: silent })({ bank, body: body(at("10:15")) });
+  assert.deepEqual(labels(r), ["Relax", "Move", "Housekeeping", "Eat", "Social", "Create", "Errands"]);
+  // Reserve categories sit after the four on screen, so a long press can swap one in.
+  assert.equal(root(r).show, 4);
+  assert.equal(root(r).cards.length, 7);
+});

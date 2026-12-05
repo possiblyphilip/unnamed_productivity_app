@@ -1016,7 +1016,7 @@
   function startReplace(id) {
     var x = compute();
     var card = cardsFor(x).filter(function (c) { return c.id === id; })[0];
-    if (!card || card.opens || (card.tags && card.tags.kind === "quiet")) { return false; }
+    if (!card || (card.tags && card.tags.kind === "quiet")) { return false; }
     log.act("long_press", { card: card.id, option: card.option }, Date.now());
     ui.replace = { id: id, text: card.text, option: card.option };
     ui.sheet = "replace";

@@ -26,7 +26,7 @@
       { title: "Swipe a card left", keys: ["g:swipe_left", "a:rejectmore", "a:rejectquiet", "a:rejectsend"],
         text: "Turn it down. It asks whether you can say more or are just not feeling it. Either answer helps it choose better next time, and a replacement comes. On a keyboard, use the left arrow." },
       { title: "Press and hold a card", keys: ["g:long_press", "a:replaceone", "a:replaceall"],
-        text: "Swap it for something else. You can replace just that card or all of them. Categories cannot be held." },
+        text: "Swap it for something else. You can replace just that card or all of them. It works on the broad cards too, such as Relax or Move: a different broad card takes its place." },
       { title: "The i on a card", keys: ["a:why"],
         text: "Shows why the card is here: what it is toward, what it does for you, how long it takes, and anything it learned from your past picks." },
       { title: "Go back", keys: ["g:back"],

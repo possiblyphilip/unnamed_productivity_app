@@ -78,6 +78,8 @@ function cleanCard(raw, ctx, free, buffer) {
     option = id;
   } else { return { problem: name + ": source must be 'invented' or 'bank:<id>'" }; }
 
+  // A category turned down or swapped out in the last 90 minutes does not come straight back.
+  if (isCat && ctx.bannedCats && ctx.bannedCats.has(norm(label))) { return { problem: name + ": a direction they just turned down" }; }
   if (!isCat && (ctx.banned.has(norm(label)) || (option && ctx.banned.has("bank:" + option)))) { return { problem: name + ": already picked or declined today" }; }
   if (ctx.seen.has(norm(label)) || (option && ctx.seen.has("bank:" + option))) { return { problem: name + ": repeated on this screen" }; }
 
@@ -259,4 +261,16 @@ function bannedToday(req) {
   return s;
 }
 
-module.exports = { quietBundle, cleanNotes, NOTE_MAX, build, cleanRequest, bannedToday, freeMinutes, fit, clean, frag, sent, norm, flagged, mins, hhmm, KINDS, LIMITS };
+// Labels of cards turned down or swapped out in the 90 minutes before `now` (HH:MM). Used for categories only: they may
+// come back later in the day, but not straight after being refused.
+function recentlyDeclined(req, minutes) {
+  const s = new Set(), now = mins(req.now);
+  for (const t of req.today) {
+    if (!t.t || !t.declined) { continue; }
+    const at = mins(t.t);
+    if (at <= now && now - at <= (minutes || 90)) { for (const d of t.declined) { s.add(norm(d.label)); } }
+  }
+  return s;
+}
+
+module.exports = { recentlyDeclined, quietBundle, cleanNotes, NOTE_MAX, build, cleanRequest, bannedToday, freeMinutes, fit, clean, frag, sent, norm, flagged, mins, hhmm, KINDS, LIMITS };
