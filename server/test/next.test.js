@@ -541,6 +541,17 @@ test("the start of a stretch must be broad: specific cards are sent back once, t
   assert.equal(llm.calls.length, 2);
   assert.match(llm.calls[1].prompt, /must be 3 or 4 broad categories/);
   assert.deepEqual(labels(r), ["Something active", "Something slow"]);
+  // Categories that are still too narrow (the wording of the first live trial) are sent back too.
+  const narrow = screen([cat("Unwinding or low key tasks"), cat("Evening movement or physical activity"), cat("Food or kitchen tasks")]);
+  const llm3 = llmOf(narrow, good);
+  r = await makeNext({ llm: llm3, log: silent })({ bank, body: body() });
+  assert.equal(llm3.calls.length, 2);
+  assert.deepEqual(labels(r), ["Something active", "Something slow"]);
+  const short = screen([cat("Relax"), cat("Move"), cat("Housekeeping")]);
+  const llm4 = llmOf(short);
+  r = await makeNext({ llm: llm4, log: silent })({ bank, body: body() });
+  assert.equal(llm4.calls.length, 1);
+  assert.deepEqual(labels(r), ["Relax", "Move", "Housekeeping"]);
   const llm2 = llmOf(bad);
   r = await makeNext({ llm: llm2, log: silent })({ bank, body: body() });
   assert.equal(llm2.calls.length, 2);

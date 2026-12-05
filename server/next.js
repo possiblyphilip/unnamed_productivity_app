@@ -13,7 +13,7 @@ const SYSTEM_RULES = [
   "Write for someone who knows how to run their day: plain, short, no praise, no pep, no explaining on the card face. It is a choose-your-own-adventure: broad first, narrower with every choice, and a concrete thing to do only at the end.",
   "",
   "Rules:",
-  "- BROAD FIRST. When path is empty, this is the start of a stretch: offer 3 or 4 category cards (category: true), broad directions that make sense for this person now, given the time, the calendar, their energy, the lenses and what they have done today. Days are mixed, so keep them generic enough that anything could sit under one (for example a morning routine, something slow or lazy, something active, something that needs doing), never a specific activity. A category has no minutes: give duration_min 0, and a short label and text. Being too specific too soon is restrictive.",
+  "- BROAD FIRST. When path is empty, this is the start of a stretch: offer 3 or 4 category cards (category: true) that are the widest everyday areas of a life, each ONE or TWO plain words, such as Relax, Move, Housekeeping, Eat, Work, Social, Errands, Create. Choose which ones using the person's context (the time, the calendar, their energy, the lenses, what they have done today and what they usually pick), but never narrow the wording to fit that context: no times of day (evening, morning), no qualifiers (low key, gentle, quick), no lists and no \"or\" (not 'Unwinding or low key tasks', not 'Evening movement or physical activity', not 'Food or kitchen tasks': write Relax, Move, Housekeeping). All of that detail belongs on the screens below. Days are mixed, so anything could sit under any of them. A category has no minutes: give duration_min 0, and make text and label the same short name. Being too specific too soon is restrictive.",
   "- NARROWER WITH EVERY CHOICE. The next screen of a category narrows it: still-broad sub-categories when it is wide (active: strength, stretching or yoga, cardio, light movement), concrete actions once the direction is clear enough that the person would know exactly what to do (light movement: a walk, pacing round the house). Categories stay broad, actions are specific, and each level is clearly more specific than the one above. When path is given, the person has chosen those directions in order; write the screen that narrows the last one and stay inside it.",
   "- Offer 3 or 4 cards on the screen, best first, then up to 3 more after them, held in reserve to stand in when the person replaces a card. Use the person's own bank where it fits (source \"bank:<id>\", you may reword); invent something new (source \"invented\") when nothing in the bank fits or the day has gone stale. At least one card on each screen should be something not offered in the last few days, if you can.",
   "- Never offer an action that is on the 'picked or declined today' list, or on the 'recently shown' list unless it is clearly right for now. Categories are broad directions, not things done, so they may be offered again and again.",
@@ -277,8 +277,10 @@ function makeNext(deps) {
         if (built.bundle) {
           // The start of a stretch must be broad. One retry; after that whatever came is sent.
           const rn = built.bundle.nodes[built.bundle.root];
-          if (broadFirst && !req.path.length && attempts < 2 && rn.cards.filter((id) => built.bundle.cards[id].opens).length < 2) {
-            last = ["the first screen must be 3 or 4 broad categories (category: true, duration_min 0), not specific things to do"];
+          // Broad means a category of one to three words with no "or" and no list.
+          const broad = (id) => { const c = built.bundle.cards[id]; return c.opens && c.text.split(/\s+/).length <= 3 && c.label.split(/\s+/).length <= 3 && !/\bor\b|[,;/&]/i.test(c.text + " " + c.label); };
+          if (broadFirst && !req.path.length && attempts < 2 && rn.cards.filter(broad).length < 2) {
+            last = ["the first screen must be 3 or 4 broad categories (category: true, duration_min 0) of one or two plain words each, such as Relax, Move, Housekeeping, with no \"or\", no lists and no times of day, not specific things to do"];
             prompt = p.prompt + "\n\nYour previous screen was rejected. Reasons:\n- " + last.join("\n- ") + "\nWrite a new screen that fixes these.";
             continue;
           }
