@@ -11,16 +11,19 @@
   // An impression holds:
   //   id, node, t0, t1        when the set appeared and when it was left
 //   day, load, bank         local date, page-load id (a reload starts a new one), bank in use ("built-in" or the bank id)
+  //   visit                   visit id: a new one after 30 minutes with no impression opened and nothing done (kept across reloads)
   //   slice, dow, minutes     weekday or weekend by daypart, day of week, minute of the day
   //   lenses                  every lens state that is true now, enabled or not, with raw values
   //   cards                   every card on the node in the order planned, with position, whether it
-  //                           was on screen or below, and when it first came into view
+  //                           was on screen or below, when it first came into view (seenAt, null if never) and
+  //                           how many ms it was in view while the set was showing (ms)
   //   views                   [start, end] intervals in which the set was actually on screen
   //   events                  what the person did, in order (see EVENT_TYPES)
   //   outcome                 picked, rejected, back, nav, expired (clock moved on), left (page closed or reloaded), or open while still showing
   //   pick                    option id picked or rejected, when there was one (an added option has an id of its own, "added:..."; the event keeps `card`/`from`, the card that was pressed)
 
   var EVENT_TYPES = ["tap", "swipe_right", "swipe_left", "long_press", "long_press_bg", "now", "now_cancel", "replace", "back", "nav", "reject_reason"];
+  var VISIT_GAP = 30 * 60 * 1000;
   var OUTCOMES = { tap: "picked", swipe_right: "picked", add_pick: "picked", back: "back", nav: "nav" };
 
   function create(opts) {
@@ -36,6 +39,16 @@
     var cur = null, seq = 0, viewing = false;
     // One id per page load, so a screen that comes back after a reload is not mistaken for one that was ignored.
     var load = o.load || (Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
+    // The visit carries over a reload if the last thing recorded was within the gap; otherwise it is a new one.
+    var visit = null, lastAct = 0;
+    list.forEach(function (r) {
+      var t = Math.max(r.t0 || 0, r.t1 || 0, (r.views.length ? r.views[r.views.length - 1][1] : 0) || 0, (r.events.length ? r.events[r.events.length - 1].t : 0) || 0);
+      if (r.visit && t >= lastAct) { visit = r.visit; lastAct = t; }
+    });
+    function touch(now) {
+      if (!visit || now - lastAct > VISIT_GAP) { visit = "v" + now.toString(36) + Math.random().toString(36).slice(2, 5); }
+      lastAct = now;
+    }
     function dayOf(t) { var d = new Date(t); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
 
     function id(now) { seq += 1; return now.toString(36) + "-" + seq; }
@@ -46,13 +59,14 @@
     function open(info, now) {
       if (cur && cur.key === info.key) { return cur; }
       close(now, "expired");
+      touch(now);
       cur = {
         id: id(now), key: info.key, node: info.node, t0: now, t1: null,
-        day: dayOf(now), load: load, bank: info.bank || null,
+        day: dayOf(now), load: load, visit: visit, bank: info.bank || null,
         slice: info.slice, dow: info.dow, minutes: info.minutes,
         lenses: info.lenses, ctx: info.ctx, source: info.source,
         cards: info.cards.map(function (c, i) {
-          return { card: c.card, option: c.option, pos: i, active: !!c.active, onScreen: !!c.onScreen, seenAt: null };
+          return { card: c.card, option: c.option, pos: i, active: !!c.active, onScreen: !!c.onScreen, seenAt: null, ms: 0 };
         }),
         views: [], events: [], outcome: "open", pick: null
       };
@@ -63,18 +77,22 @@
     }
 
     // Tell the log whether the set is on screen right now. Each stretch of looking is one view.
-    function look(visible, now) {
+    // seen (optional): { cardId: true } for the cards actually inside the window right now, so a card pushed
+    // below the edge is not counted as looked at. Left out, every card counted as on screen is taken as in view.
+    function look(visible, now, seen) {
       if (!cur) { return; }
+      function inView(c) { return c.onScreen && (!seen || !!seen[c.card]); }
       if (visible && !viewing) {
         cur.views.push([now, now]);
         viewing = true;
-        cur.cards.forEach(function (c) { if (c.onScreen && c.seenAt === null) { c.seenAt = now; } });
-      } else if (!visible && viewing) {
-        cur.views[cur.views.length - 1][1] = now;
-        viewing = false;
-      } else if (visible && viewing) {
-        cur.views[cur.views.length - 1][1] = now;
+      } else if (viewing) {
+        var v = cur.views[cur.views.length - 1];
+        var gap = Math.max(0, now - v[1]);
+        if (gap) { cur.cards.forEach(function (c) { if (inView(c)) { c.ms = (c.ms || 0) + gap; } }); }
+        v[1] = now;
+        if (!visible) { viewing = false; }
       }
+      if (visible) { cur.cards.forEach(function (c) { if (inView(c) && c.seenAt === null) { c.seenAt = now; } }); }
     }
 
     // A card, or every card, was swapped for ones that had been waiting. The new ones are on screen from now.
@@ -90,6 +108,7 @@
       if (!cur) { return; }
       var e = Object.assign({ t: now, type: type }, detail || {});
       cur.events.push(e);
+      touch(now);
       if (type === "swipe_left" || type === "long_press" || type === "long_press_bg" || type === "now" || type === "now_cancel") { return; }
       if (type === "reject_reason") { close(now, "rejected", detail && detail.option); return; }
       if (OUTCOMES[type]) { close(now, OUTCOMES[type], detail && detail.option); }

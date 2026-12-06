@@ -251,9 +251,22 @@
         cards: all.map(function (c) { return { card: c.id, option: c.option, active: isActive(c), onScreen: !!onScreen[c.id] }; })
       }, now);
     }
-    log.look(!!cards && !ui.menu && document.visibilityState === "visible", now);
+    log.look(!!cards && !ui.menu && document.visibilityState === "visible", now, cards ? inWindow() : null);
     flushLogSoon();
   }
+
+  // Which cards are inside the window right now (any part of the card), by id, so a card pushed below the edge of
+  // the phone is not counted as looked at.
+  function inWindow() {
+    var seen = {}, els = app.querySelectorAll(".card[data-id]"), h = window.innerHeight || document.documentElement.clientHeight, i, r;
+    for (i = 0; i < els.length; i++) {
+      r = els[i].getBoundingClientRect();
+      if (r.height > 0 && r.bottom > 0 && r.top < h) { seen[els[i].getAttribute("data-id")] = true; }
+    }
+    return seen;
+  }
+  var scrollTimer = null;
+  window.addEventListener("scroll", function () { if (!scrollTimer) { scrollTimer = setTimeout(function () { scrollTimer = null; if (ui.screen === "today") { syncLog(); } }, 300); } }, true);
 
   var sunSign = Astro.sunSign;
   function hasSign() { return Astro.validBirth(profile.birth); }
