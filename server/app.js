@@ -67,7 +67,7 @@ const redirect = (url) => ({ statusCode: 302, headers: { location: url, "cache-c
 function makeHandler(deps) {
   const store = deps.store, G = require("./google");
   const now = deps.now || Date.now, fetchFn = deps.fetchFn || fetch;
-  const nextFn = deps.llm ? require("./next").makeNext({ llm: deps.llm, log: deps.log, broadFirst: deps.broadFirst }) : null;
+  const nextFn = deps.llm ? require("./next").makeNext({ llm: deps.llm, log: deps.log, broadFirst: deps.broadFirst, model: deps.model }) : null;
   // Items under `prefix` (IMP#, SCREEN#) whose time, padded into the sort key, is from..to. Oldest first.
   async function range(pk, prefix, from, to) {
     if (from > to) { return []; }
@@ -99,6 +99,17 @@ function makeHandler(deps) {
       }
       return { entries, summary: H.renderSummary(sum, tz) };
     } catch (e) { console.log(JSON.stringify({ evt: "history", ok: false, error: String(e.message || e).slice(0, 80) })); return null; }
+  }
+  // Per-day counts of how screens were made, for the admin tree (STATS#<day>). Never returned by any GET.
+  async function countStats(pk, body, r, tz) {
+    try {
+      const m = r.meta || {}, day = /^\d{4}-\d{2}-\d{2}$/.test(String(body && body.day)) ? body.day : new Date(now()).toISOString().slice(0, 10);
+      const key = r.status !== 200 ? "model_errors" : m.src === "bank_fallback" ? "bank_fallbacks" : m.src === "quiet" ? "quiet" : m.src === "model_pruned" ? "model_pruned" : "model_ok";
+      const row = (await store.get(pk, "STATS#" + day)) || { pk, sk: "STATS#" + day, day, model_ok: 0, model_pruned: 0, bank_fallbacks: 0, quiet: 0, model_errors: 0, checker_flagged: 0 };
+      row[key] = (row[key] || 0) + 1;
+      row.checker_flagged += typeof m.flagged === "number" ? m.flagged : 0;
+      await store.put(row);
+    } catch (e) { console.log(JSON.stringify({ evt: "stats", ok: false })); }
   }
   // Notes from the last two weeks, oldest first. The model judges which still apply.
   async function recentNotes(pk) {
@@ -268,9 +279,13 @@ function makeHandler(deps) {
       const tz = p.tz || "America/Los_Angeles";
       const history = await loadHistory(pk, p, row ? row.bank : null, tz);
       const r = await nextFn({ bank: row ? row.bank : null, body, intake: intake ? intake.text : "", notes, tz, history });
+      await countStats(pk, body, r, tz);
       // Keep the cards of every screen that goes out, so a later pick can be read back by name.
       if (r.status === 200 && r.body && r.body.cards && Object.keys(r.body.cards).length) {
-        try { await store.put(require("./history").screenItem(user, r.body, now())); } catch (e) { console.log(JSON.stringify({ evt: "screen_save", ok: false })); }
+        try {
+          const cr = require("./screen").cleanRequest(body);
+          await store.put(require("./history").screenItem(user, r.body, now(), { path: cr.req ? cr.req.path : [], meta: r.meta }));
+        } catch (e) { console.log(JSON.stringify({ evt: "screen_save", ok: false })); }
       }
       return json(r.status, r.body);
     },

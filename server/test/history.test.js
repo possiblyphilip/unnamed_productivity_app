@@ -235,3 +235,76 @@ test("the prompt carries the repeatedly passed cards, and the rule that says wha
   assert.deepEqual(day.repeatedly_passed_today, [{ card: "Breakfast", passed_over_screens: 2, last_at: "09:03" }]);
   assert.match(x.systems[x.systems.length - 1], /repeatedly_passed_today lists cards/);
 });
+
+test("a saved screen keeps which card opens which node, the path, and what produced it; an old item still reads", () => {
+  const b = bundle(["Eat", "Move"], 7);
+  b.nodes.n7.children = { "picked:c70": "n8", "picked:c71": null, expired: null };
+  b.nodes.n8 = { id: "n8", window: ["09:00", "09:30"], cards: ["c80"], children: {} };
+  b.cards.c80 = { id: "c80", label: "Make toast", duration_min: 10, tags: {} };
+  const it = H.screenItem("kyra", b, T0, { path: ["Eat"], meta: { src: "model", attempts: 1 } });
+  assert.deepEqual(it.nodes.n7.ch, { c70: "n8" });
+  assert.equal(it.nodes.n8.ch, undefined);
+  assert.deepEqual(it.path, ["Eat"]);
+  assert.equal(it.meta.src, "model");
+  const old = H.screenItem("kyra", bundle(["A"], 9), T0);
+  assert.equal(old.path, undefined);
+  assert.equal(old.nodes.n9.ch, undefined);
+  assert.equal(H.cardIndex([old]).c90.l, "A");
+});
+
+test("the tree links by the stored links, and infers them (marked) for a screen saved without", () => {
+  const b = bundle(["Eat", "Move"], 7);
+  b.nodes.n7.children = { "picked:c70": "n8" };
+  b.nodes.n8 = { id: "n8", window: ["09:00", "09:30"], cards: ["c80"], children: {} };
+  b.cards.c70.opens = true; b.cards.c80 = { id: "c80", label: "Make toast", duration_min: 10, tags: {} };
+  const imps = [
+    imp("a", T0, ["c70", "c71"], [{ t: T0 + 1000, type: "tap", card: "c70" }], { node: "n7", visit: "v1" }),
+    imp("b", T0 + 5000, ["c80"], [], { node: "n8", visit: "v1" })
+  ];
+  const exact = H.treeOf([H.screenItem("kyra", b, T0, { meta: { src: "model", attempts: 1, flagged: 0, rules: "abc", model: "m", history_lines: 2, passed_count: 0, summary_chars: 0 } })], imps)[0];
+  assert.equal(exact.exact, true);
+  assert.equal(exact.tree.cards[0].fate, "picked");
+  assert.equal(exact.tree.cards[0].child.cards[0].label, "Make toast");
+  assert.equal(exact.tree.cards[0].inferred, false);
+  assert.equal(exact.tree.cards[1].fate, "passed");
+  assert.match(H.renderTree([exact], "UTC"), /Eat \[direction\]: picked\n\s+screen[^\n]*\n\s+- Make toast \(10 min\): passed/);
+  // The same screen saved before links were kept.
+  const bare = H.screenItem("kyra", b, T0); delete bare.nodes.n7.ch;
+  const inf = H.treeOf([bare], imps)[0];
+  assert.equal(inf.exact, false);
+  assert.equal(inf.tree.cards[0].child.id, "n8");
+  assert.equal(inf.tree.cards[0].inferred, true);
+  assert.match(H.renderTree([inf], "UTC"), /\(inferred\)/);
+});
+
+test("a card the phone says was never in view is not passed over; old records without that still count", () => {
+  const b = bundle(["One", "Two", "Three"], 1);
+  const idx = H.cardIndex([H.screenItem("kyra", b, T0)]);
+  const seen = (c, ms) => Object.assign({ card: c, option: "gen:" + c, onScreen: true, seenAt: ms ? T0 : null, ms });
+  const r = imp("a", T0, [], [{ t: T0 + 1000, type: "swipe_left", card: "c10" }]);
+  r.cards = [seen("c10", 5000), seen("c11", 5000), seen("c12", 0)];
+  const e = H.entries([r], idx, {})[0];
+  assert.deepEqual(e.ignored, ["Two"]);
+  assert.equal(e.below, 1);
+  const o = imp("b", T0 + MIN, ["c10", "c11"], [{ t: T0 + MIN + 1000, type: "tap", card: "c10" }]);
+  assert.deepEqual(H.entries([o], idx, {})[0].ignored, ["Two"]);
+});
+
+test("a screen the model writes is saved with its path and meta, counted in the day's stats, and none of it comes back from a GET", async () => {
+  const x = await setup({ range: true });
+  x.reply(reply(["Walk", "Read"]));
+  const r = await x.next({ path: ["Eat", "Snack"] });
+  assert.equal(r.statusCode, 200);
+  assert.equal(JSON.parse(r.body).meta, undefined);
+  const item = [...x.s.m.values()].find((i) => i.sk.startsWith("SCREEN#"));
+  assert.deepEqual(item.path, ["Eat", "Snack"]);
+  assert.equal(item.meta.src, "model");
+  assert.equal(item.meta.attempts, 1);
+  assert.equal(item.meta.flagged, 0);
+  assert.match(item.meta.rules, /^[0-9a-f]{8}$/);
+  assert.equal(typeof item.meta.history_lines, "number");
+  assert.ok(!JSON.stringify(item).includes("It suits the moment"), "no card text or reasons stored");
+  const st = await x.s.get("USER#kyra", "STATS#2026-12-03");
+  assert.equal(st.model_ok, 1);
+  assert.equal(st.model_errors, 0);
+});

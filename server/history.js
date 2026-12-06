@@ -12,6 +12,7 @@ const SUMMARY_MAX_CHARS = 1800;
 const FOLD_MAX = 2000;                   // impressions folded into the summary per request, oldest first
 const KEEP_LABELS = 150;                 // distinct labels kept in each count map of the summary
 const GLANCE_MS = 3000;                  // a screen looked at for less than this, with nothing done, says little
+const SEEN_MS = 1000;                    // a card in view for at least this long counts as seen, when the phone reports it
 const SCREEN_LEAD_MS = 24 * 3600 * 1000; // a screen may be walked into hours after it was written
 
 // "2026-11-28 14:05" in the person's own time zone.
@@ -20,17 +21,25 @@ function stamp(t, tz) {
 }
 
 // The screen as stored: only what is needed to say later what a card was. Card text, steps and the reasons stay out.
-function screenItem(user, bundle, t) {
-  const nodes = {}, cards = {};
+// extra.path: the choices that led to this screen (from the request). extra.meta: what produced it (server/next.js).
+// Each node keeps `ch`: card id -> the node that card opens or leads to, so the tree needs no guessing from pick order.
+function screenItem(user, bundle, t, extra) {
+  const nodes = {}, cards = {}, x = extra || {};
   for (const nid of Object.keys(bundle.nodes)) {
-    const n = bundle.nodes[nid];
-    nodes[nid] = { w: n.window, c: n.cards };
+    const n = bundle.nodes[nid], ch = {};
+    for (const link of Object.keys(n.children || {})) {
+      if (/^picked:/.test(link) && n.children[link]) { ch[link.slice(7)] = n.children[link]; }
+    }
+    nodes[nid] = Object.keys(ch).length ? { w: n.window, c: n.cards, ch } : { w: n.window, c: n.cards };
   }
   for (const cid of Object.keys(bundle.cards)) {
     const c = bundle.cards[cid], tg = c.tags || {};
     cards[cid] = { l: c.label, d: c.duration_min, k: tg.kind || null, g: tg.goal || null, o: /^(gen|added):/.test(c.option || "") ? null : c.option, c: c.opens ? 1 : 0 };
   }
-  return { pk: "USER#" + user, sk: "SCREEN#" + String(Math.floor(t)).padStart(13, "0") + "#" + bundle.root, t, root: bundle.root, nodes, cards };
+  const item = { pk: "USER#" + user, sk: "SCREEN#" + String(Math.floor(t)).padStart(13, "0") + "#" + bundle.root, t, root: bundle.root, nodes, cards };
+  if (Array.isArray(x.path)) { item.path = x.path.map((l) => String(l).slice(0, 60)).slice(0, 6); }
+  if (x.meta && typeof x.meta === "object") { item.meta = x.meta; }
+  return item;
 }
 
 // card id -> { l, d, k, g, o } across every stored screen given (a later screen wins for the same id).
@@ -67,9 +76,12 @@ function entries(imps, idx, bankLabel) {
     if (nowEv) { e.now = { text: S.clean(nowEv.text, 80) || null, at: nowEv.t || r.t0 }; }
     e.declined = lab(decl); e.replaced = lab(repl);
     const acted = new Set([...(pickEv ? [pickEv.card] : []), ...decl, ...repl]);
-    e.ignored = r.cards.filter((c) => c.onScreen && !acted.has(c.card)).map((c) => name(c.card)).filter(Boolean);
-    e.unnamed = r.cards.filter((c) => c.onScreen && !name(c.card)).length;
-    e.below = r.cards.filter((c) => !c.onScreen).length;
+    // Passed over means it was in front of them: on screen and, when the phone says how long (`ms`), looked at for a moment.
+    // A card the phone says was never in view (below the edge) is not passed over, only not reached.
+    const seen = (c) => c.onScreen && (c.ms === undefined || (c.seenAt && c.ms >= SEEN_MS));
+    e.ignored = r.cards.filter((c) => seen(c) && !acted.has(c.card)).map((c) => name(c.card)).filter(Boolean);
+    e.unnamed = r.cards.filter((c) => seen(c) && !name(c.card)).length;
+    e.below = r.cards.filter((c) => !seen(c)).length;
     out.push(e);
   }
   out.glanced = glanced;
@@ -134,6 +146,85 @@ function passedToday(list_, day, tz) {
   return Object.keys(n).filter((k) => k && n[k] >= PASSED_MIN && !used.has(k))
     .sort((a, b) => n[b] - n[a] || last[b] - last[a]).slice(0, PASSED_MAX)
     .map((k) => ({ card: name[k], passed_over_screens: n[k], last_at: stamp(last[k], tz).slice(11, 16) }));
+}
+
+// ---- the admin tree: what was shown, in what order, and what came of it (admin.js get-tree) ----
+// What happened to each card of one impression: picked, opened (a category picked), turned down, swapped out, passed
+// over (on screen, nothing done) or below (never scrolled to).
+function cardFates(r) {
+  const ev = Array.isArray(r.events) ? r.events : [], fate = {};
+  (r.cards || []).forEach((c) => { fate[c.card] = c.onScreen === false ? "below" : "passed"; });
+  ev.forEach((e) => {
+    if (!e.card || !(e.card in fate)) { return; }
+    if (e.type === "tap" || e.type === "swipe_right") { fate[e.card] = "picked"; }
+    else if (e.type === "swipe_left" || (e.type === "reject_reason" && e.reason !== "replaced")) { if (fate[e.card] !== "picked") { fate[e.card] = "turned down"; } }
+    else if (e.type === "reject_reason" && e.reason === "replaced") { if (fate[e.card] !== "picked") { fate[e.card] = "swapped out"; } }
+  });
+  ev.filter((e) => e.type === "replace").forEach((e) => (e.out || []).forEach((c) => { if (c in fate && fate[c] !== "picked") { fate[c] = "swapped out"; } }));
+  return fate;
+}
+
+// Screens (saved items) and impressions for one stretch of time, as a list of trees, oldest first. Each node says which
+// impressions showed it and what its cards came to. Exact links come from `ch`; a node whose screen has none gets links
+// inferred from pick order (the next screen shown after a pick) and is marked inferred.
+function treeOf(screens, imps) {
+  const live = (imps || []).filter((r) => r && r.source !== "test" && Array.isArray(r.cards)).sort((a, b) => a.t0 - b.t0);
+  const out = [];
+  for (const sc of (screens || []).slice().sort((a, b) => a.t - b.t)) {
+    const nodeIds = Object.keys(sc.nodes || {});
+    const mine = live.filter((r) => nodeIds.indexOf(r.node) !== -1);
+    const exact = nodeIds.some((n) => sc.nodes[n].ch);
+    const link = {}, inferred = {};
+    nodeIds.forEach((n) => { link[n] = Object.assign({}, sc.nodes[n].ch || {}); });
+    if (!exact) {
+      const taken = new Set([sc.root]);
+      mine.forEach((r, i) => {
+        const pick = (r.events || []).find((e) => e.type === "tap" || e.type === "swipe_right");
+        if (!pick) { return; }
+        const nxt = mine.slice(i + 1).find((q) => q.node !== r.node && !taken.has(q.node));
+        if (nxt && !link[r.node][pick.card]) { link[r.node][pick.card] = nxt.node; inferred[r.node + ">" + pick.card] = true; taken.add(nxt.node); }
+      });
+    }
+    const seen = new Set();
+    const build = (nid) => {
+      if (!sc.nodes[nid] || seen.has(nid)) { return null; }
+      seen.add(nid);
+      const shown = mine.filter((r) => r.node === nid), fate = {};
+      shown.forEach((r) => { const f = cardFates(r); Object.keys(f).forEach((c) => { const rank = { picked: 4, "turned down": 3, "swapped out": 3, passed: 2, below: 1 }; if (!fate[c] || rank[f[c]] > rank[fate[c]]) { fate[c] = f[c]; } }); });
+      const dwell = shown.reduce((t, r) => t + (r.views || []).reduce((a, v) => a + Math.max(0, (v[1] || 0) - (v[0] || 0)), 0), 0);
+      return {
+        id: nid, window: sc.nodes[nid].w, shown: shown.length, t0: shown.length ? shown[0].t0 : null, visit: shown.length ? shown[0].visit || null : null, dwell,
+        cards: (sc.nodes[nid].c || []).map((cid) => {
+          const m = (sc.cards || {})[cid] || {};
+          const kid = link[nid][cid] || null;
+          return { id: cid, label: m.l || null, min: m.d || 0, category: !!m.c, fate: shown.length ? (fate[cid] || "not shown") : "not shown", child: kid ? build(kid) : null, inferred: !!(kid && inferred[nid + ">" + cid]) };
+        })
+      };
+    };
+    out.push({ t: sc.t, root: sc.root, path: sc.path || [], meta: sc.meta || null, exact, tree: build(sc.root) });
+  }
+  return out;
+}
+
+// The trees as indented text.
+function renderTree(trees, tz) {
+  const lines = [];
+  const walk = (n, ind) => {
+    if (!n) { return; }
+    const pad = "  ".repeat(ind);
+    lines.push(pad + "screen " + (n.window ? n.window.join("-") : "") + (n.shown ? ", shown " + n.shown + "x" + (n.t0 ? " from " + stamp(n.t0, tz).slice(11, 16) : "") + ", " + Math.round(n.dwell / 1000) + " s looked at" : ", never shown"));
+    for (const c of n.cards) {
+      lines.push(pad + "  - " + (c.label || c.id) + (c.category ? " [direction]" : c.min ? " (" + c.min + " min)" : "") + ": " + c.fate + (c.inferred ? " (inferred)" : ""));
+      if (c.child) { walk(c.child, ind + 2); }
+    }
+  };
+  for (const t of trees) {
+    const m = t.meta;
+    lines.push(stamp(t.t, tz).slice(11, 16) + " " + (t.path.length ? "after " + t.path.join(" > ") : "start of a stretch") + " | " +
+      (m ? [m.src, "attempts " + m.attempts, m.flagged != null ? m.flagged + " flagged" : null, "rules " + m.rules, m.model, "history " + m.history_lines + " lines, " + m.passed_count + " passed, summary " + m.summary_chars + " chars"].filter(Boolean).join(", ") : "source not recorded") + (t.exact ? "" : " | links inferred"));
+    walk(t.tree, 1);
+  }
+  return lines.join("\n");
 }
 
 // Events for today that the phone did not send (its storage was cleared, or a second device), shaped like `today` in
@@ -202,4 +293,4 @@ function renderSummary(s, tz) {
   return parts.join(" ").slice(0, SUMMARY_MAX_CHARS);
 }
 
-module.exports = { DETAIL_MS, FOLD_MAX, SCREEN_LEAD_MS, screenItem, cardIndex, entries, withOutcomes, detailLines, passedToday, todayEvents, emptySummary, foldSummary, renderSummary, stamp };
+module.exports = { DETAIL_MS, FOLD_MAX, SCREEN_LEAD_MS, screenItem, cardIndex, entries, withOutcomes, detailLines, passedToday, todayEvents, cardFates, treeOf, renderTree, emptySummary, foldSummary, renderSummary, stamp };

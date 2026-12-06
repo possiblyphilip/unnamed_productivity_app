@@ -84,6 +84,8 @@ function profileView(bank) {
 const MAX_INTAKE_CHARS = 150000;
 
 const stamp = H.stamp;
+// A short fingerprint of the rules text, so a screen can later be tied to the wording that was live.
+const RULES_HASH = require("crypto").createHash("sha1").update(SYSTEM_RULES).digest("hex").slice(0, 8);
 function notesView(notes, tz) {
   return notes.map((n) => "[" + stamp(n.t, tz) + "]" + (n.kind === "reason" ? " (reason for declining " + (n.about ? "card " + n.about : "a card") + ")" : "") + " " + n.text).join("\n");
 }
@@ -231,7 +233,7 @@ function makeNext(deps) {
     if (f0.free - (f0.during ? 0 : req.buffer) < S.LIMITS.quietBelow) {
       const nowMin = S.mins(req.now);
       log({ evt: "next", ok: true, quiet: true, free: f0.free, buffer: f0.during ? 0 : req.buffer });
-      return { status: 200, body: Object.assign({ generated_at: new Date().toISOString() }, S.quietBundle({ day: req.day, nowMin, calendar: req.context.calendar }, f0)) };
+      return { status: 200, meta: { src: "quiet", rules: RULES_HASH }, body: Object.assign({ generated_at: new Date().toISOString() }, S.quietBundle({ day: req.day, nowMin, calendar: req.context.calendar }, f0)) };
     }
     const allNotes = mergeNotes(S.cleanNotes(notes, 200), req.notes, MAX_NOTES);
     // What the server has of the person's earlier screens. Picks and turn-downs from today that the phone did not send
@@ -262,6 +264,12 @@ function makeNext(deps) {
       return { flagged, reasons };
     }
 
+    // What produced the screen, saved with it (history.screenItem) and never sent to the phone. No prompt text.
+    const metaOf = (src, attempts, flagged) => ({
+      src, attempts, flagged: typeof flagged === "number" ? flagged : null, rules: RULES_HASH, model: deps.model || null,
+      history_lines: hist ? hist.lines.length : 0, passed_count: hist ? hist.passed.length : 0, summary_chars: hist ? String(hist.summary || "").length : 0,
+      tokens_in: usageIn, tokens_out: usageOut
+    });
     let prompt = p.prompt, usageIn = 0, usageOut = 0, attempts = 0, last = [], finish = null, fallback = null;
     // Rejection reasons for the log: the text after "<card name>: " only, so no card content is logged.
     const kinds = (ps) => ps.slice(0, 6).map((x) => { const t = String(x).replace(/^.*?: /, ""); return (/^does not fit/.test(t) ? t : t.replace(/\(.*$/, "")).slice(0, 80); });
@@ -303,19 +311,19 @@ function makeNext(deps) {
             if (prune(copy, chk.flagged)) { built.bundle = copy; }
           }
           log({ evt: "next", ok: true, attempts, flagged, intake_chars: intake ? Math.min(String(intake).length, MAX_INTAKE_CHARS) : 0, notes: allNotes.length, history_lines: hist ? hist.lines.length : 0, tokens_in: usageIn, tokens_out: usageOut, cards: Object.keys(built.bundle.cards).length, dropped: built.problems.length });
-          return { status: 200, body: Object.assign({ generated_at: new Date().toISOString() }, built.bundle) };
+          return { status: 200, meta: metaOf("model", attempts, flagged), body: Object.assign({ generated_at: new Date().toISOString() }, built.bundle) };
         }
       }
       prompt = p.prompt + "\n\nYour previous screen was rejected. Reasons:\n- " + last.slice(0, 10).join("\n- ") + "\nWrite a new screen that fixes these.";
     }
     if (fallback) {
       log({ evt: "next", ok: true, attempts: 2, flagged: "kept-first", tokens_in: usageIn, tokens_out: usageOut, cards: Object.keys(fallback.cards).length });
-      return { status: 200, body: Object.assign({ generated_at: new Date().toISOString() }, fallback) };
+      return { status: 200, meta: metaOf("model_pruned", 2, "kept-first"), body: Object.assign({ generated_at: new Date().toISOString() }, fallback) };
     }
     const fb = bankFallback(p.byId, req, ctx);
     const fr = S.freeMinutes(ctx.nowMin, ctx.calendar);
     log({ evt: "next", ok: !!fb, fallback: !!fb, attempts: 2, free: fr.free, buffer: fr.during ? 0 : ctx.buffer, tokens_in: usageIn, tokens_out: usageOut, dropped: last.length, finish, reasons: kinds(last) });
-    if (fb) { return { status: 200, body: Object.assign({ generated_at: new Date().toISOString() }, fb) }; }
+    if (fb) { return { status: 200, meta: metaOf("bank_fallback", 2, 0), body: Object.assign({ generated_at: new Date().toISOString() }, fb) }; }
     return { status: 502, body: { error: "no_valid_screen" } };
   };
 }
