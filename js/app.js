@@ -1163,9 +1163,11 @@
     if (!drag || e.pointerId !== drag.pid) { return; }
     var dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     if (!drag.moved) {
-      if (Math.abs(dx) > 8 || Math.abs(dy) > 8) { clearTimeout(pressTimer); }
-      if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { drag = null; return; }
-      if (Math.abs(dx) < 8) { return; }
+      // The direction is decided once, at 10px: mostly across is a swipe of this card, mostly up or down belongs to
+      // the swipe-and-hold that moves every card (below).
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 10) { return; }
+      clearTimeout(pressTimer);
+      if (Math.abs(dy) > Math.abs(dx)) { drag = null; return; }
       drag.moved = true;
       drag.el.classList.add("drag");
       try { drag.el.setPointerCapture(e.pointerId); } catch (err) { /* synthetic pointers cannot be captured */ }
@@ -1217,9 +1219,13 @@
   app.addEventListener("pointermove", function (e) {
     if (!vg || e.pointerId !== vg.pid || vg.fired) { return; }
     var dx = e.clientX - vg.x, dy = e.clientY - vg.y;
-    if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx) * 1.5) { vg.lifted = true; lift(dy); }
-    else if (vg.lifted) { vg.lifted = false; unlift(); }
-    if (Math.abs(dy) < 60 || Math.abs(dy) < Math.abs(dx) * 1.5) { clearTimeout(vg.timer); vg.dir = 0; if (Math.abs(dx) > 40) { clearTimeout(vg.timer); if (vg.lifted) { unlift(); } vg = null; } return; }
+    if (!vg.axis) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 10) { return; }
+      vg.axis = Math.abs(dy) > Math.abs(dx) ? "v" : "h";
+      if (vg.axis === "h") { vg = null; return; }
+    }
+    vg.lifted = true; lift(dy);
+    if (Math.abs(dy) < 60) { clearTimeout(vg.timer); vg.dir = 0; swallowClick = true; return; }
     var dir = dy < 0 ? 1 : -1;
     if (dir !== vg.dir || Math.abs(e.clientY - vg.ay) > 14 || Math.abs(e.clientX - vg.ax) > 14) {
       vg.dir = dir; vg.ax = e.clientX; vg.ay = e.clientY;
