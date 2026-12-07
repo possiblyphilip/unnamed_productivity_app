@@ -22,7 +22,7 @@
   //   outcome                 picked, rejected, back, nav, expired (clock moved on), left (page closed or reloaded), or open while still showing
   //   pick                    option id picked or rejected, when there was one (an added option has an id of its own, "added:..."; the event keeps `card`/`from`, the card that was pressed)
 
-  var EVENT_TYPES = ["tap", "swipe_right", "swipe_left", "long_press", "long_press_bg", "now", "now_cancel", "replace", "back", "nav", "reject_reason"];
+  var EVENT_TYPES = ["tap", "swipe_right", "swipe_left", "long_press", "long_press_bg", "swipe_up", "swipe_down", "double_tap_bg", "now", "now_cancel", "replace", "back", "nav", "reject_reason"];
   var VISIT_GAP = 30 * 60 * 1000;
   var OUTCOMES = { tap: "picked", swipe_right: "picked", add_pick: "picked", back: "back", nav: "nav" };
 
@@ -96,10 +96,10 @@
     }
 
     // A card, or every card, was swapped for ones that had been waiting. The new ones are on screen from now.
-    function replace(now, scope, out, inn) {
+    function replace(now, scope, out, inn, dir) {
       if (!cur) { return; }
       cur.cards.forEach(function (c) { if (inn.indexOf(c.card) >= 0 && !c.onScreen) { c.onScreen = true; c.seenAt = viewing ? now : null; } });
-      act("replace", { scope: scope, out: out, in: inn }, now);
+      act("replace", { scope: scope, out: out, in: inn, dir: dir || "forward" }, now);
     }
 
     // Record something the person did. Picks, backs and navigation also end the impression.

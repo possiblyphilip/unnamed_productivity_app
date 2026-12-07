@@ -124,7 +124,7 @@ Separate from the learner's counts and from the events above: a raw record of ev
 | `ctx` | The context snapshot kept with picks (astrology, all-day count) |
 | `cards` | Every card on the node in the planned order: `pos`, `card`, `option`, `active`, `onScreen` (on screen or in reserve) and `seenAt` (when it first came into view, so cards swapped in later get a later time) |
 | `views` | `[start, end]` for each stretch in which the set was actually on screen. The count is how many times it was looked at, the sum is the dwell. Leaving the app, opening the menu or another screen ends a view and coming back starts another |
-| `events` | What was done, in order: `tap`, `swipe_right`, `swipe_left`, `replace` (with `scope`: `one` or `all`, and the card ids `out` and `in`), `back`, `nav`, `reject_reason` (`not_feeling_it` or `more`; the words themselves go to notes, not here) |
+| `events` | What was done, in order: `tap`, `swipe_right`, `swipe_left`, `replace` (a carousel step: `scope` `one` or `all`, `dir` `forward` or `back`, and the card ids `out` and `in`; not a decline), `swipe_up`, `swipe_down`, `double_tap_bg`, `back`, `nav`, `reject_reason` (`not_feeling_it` or `more`; the words themselves go to notes, not here) |
 | `outcome`, `pick` | `picked`, `rejected`, `back`, `nav`, `expired` (inaction), `left` (the page was closed or reloaded) or `open` while still showing, and the option picked or turned down |
 
 `Log.attention(r)` reads an impression as `acted`, `looked` (on screen 3 seconds or more, then expired or left) or `glanced` (barely seen, so it says little about the options). Reserve cards that were never swapped in count as not seen, not as turned down.

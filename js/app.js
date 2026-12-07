@@ -179,7 +179,7 @@
   }
   applyPalette();
 
-  var ui = { diag: null, sheet: null, menu: false, screen: "today", drawer: false, draft: "", noteSent: false, calMsg: "", hold: false, exiting: null, enterOnce: false, titleNew: false, reject: null, replace: null, swap: null, fresh: null, now: false };
+  var ui = { diag: null, sheet: null, menu: false, screen: "today", drawer: false, draft: "", noteSent: false, calMsg: "", hold: false, exiting: null, enterOnce: false, titleNew: false, swap: null, fresh: null, now: false };
   var holdTimer = null;
   var exitTimer = null;
   var live = { weather: [], sunrise: "07:00", sunset: "17:00", calendar: [], other: [], allDay: [], cals: [], calFailed: [], calState: "", place: null, moon: Ctx.moonFor(new Date()) };
@@ -381,9 +381,8 @@
     var sw = swapOf(x), byId = {};
     all.forEach(function (c) { byId[c.id] = c; });
     return all.slice(0, node.show).map(function (c) {
-      var id = c.id;
-      while (sw && sw.map[id]) { id = sw.map[id]; }
-      return byId[id] || c;
+      var slot = sw && sw.slots[c.id];
+      return (slot && byId[slot.chain[slot.pos]]) || c;
     });
   }
 
@@ -540,10 +539,8 @@
     if (ui.hold) { return greetingHtml(x) + '<div class="stack empty"' + boxStyle() + "></div>"; }
     return greetingHtml(x) + '<div class="stack' + (ui.enterOnce ? " enter" : "") + '">' + cards.map(function (c, i) {
       if (c.tags && c.tags.kind === "quiet") { return '<div class="card still">' + esc(c.text) + "</div>"; }
-      var away = ui.reject && ui.reject.id === c.id ? " away" : "";
-      var btn = '<button class="card' + away + (ui.fresh && ui.fresh[c.id] ? " fresh" : "") + '" data-act="pick" data-id="' + esc(c.id) + '">' + esc(c.text) + "</button>";
-      if (c.opens) { return btn; }
-      return '<div class="cw">' + btn + '<button type="button" class="info" data-act="why" data-id="' + esc(c.id) + '" aria-label="Why this: ' + esc(c.text) + '">i</button></div>';
+      var btn = '<button class="card' + (ui.fresh && ui.fresh[c.id] ? " fresh" : "") + '" data-act="pick" data-id="' + esc(c.id) + '">' + esc(c.text) + "</button>";
+      return btn;
     }).join("") + "</div>";
   }
 
@@ -668,20 +665,10 @@
         '<textarea id="aboutdoc" placeholder="Paste here">' + esc(ui.draft) + "</textarea>" +
         '<div class="actions"><button class="pill" data-act="aboutsave"' + (ab.busy ? " disabled" : "") + '>' + (ab.busy ? "Saving" : (info && info.stored ? "Add" : "Save")) + '</button><button type="button" class="quiet" data-act="aboutfile">Choose a file</button>' + (info && info.stored ? '<button type="button" class="quiet" data-act="aboutreplace"' + (ab.busy ? " disabled" : "") + '>Replace everything</button>' : "") + '<span class="count" id="aboutcount">' + ui.draft.length.toLocaleString() + " / " + ABOUT_MAX.toLocaleString() + "</span></div>" +
         (ab.msg ? '<p class="note-line">' + esc(ab.msg) + "</p>" : "");
-    } else if (ui.sheet === "reject" && ui.reject) {
-      body = "<h2>\u201c" + esc(ui.reject.text) + "\u201d</h2>" +
-        (ui.reject.step === "more"
-          ? '<p class="ask">What about it isn\'t working?</p><textarea id="note" maxlength="1000" placeholder="Anything at all">' + esc(ui.draft) + '</textarea>' +
-            '<div class="actions"><button class="pill" data-act="rejectsend">Send</button><span class="count" id="count">' + ui.draft.length + " / 1000</span></div>"
-          : '<p class="ask">Can you tell me more about that, or are you just not feeling it?</p>' +
-            '<button class="row-btn" data-act="rejectmore">I can tell you more</button><button class="row-btn" data-act="rejectquiet">Just not feeling it</button>');
     } else if (ui.sheet === "now") {
       body = "<h2>What are you doing right now?</h2>" +
         '<textarea id="note" maxlength="1000" placeholder="For example: messaging someone">' + esc(ui.draft) + '</textarea>' +
         '<div class="actions"><button class="pill" data-act="nowsend">Log it</button><span class="count" id="count">' + ui.draft.length + " / 1000</span></div>";
-    } else if (ui.sheet === "replace" && ui.replace) {
-      body = "<h2>\u201c" + esc(ui.replace.text) + "\u201d</h2>" +
-        '<button class="row-btn" data-act="replaceone">Replace</button><button class="row-btn" data-act="replaceall">Replace all</button>';
     } else if (ui.sheet === "why" && ui.why) {
       body = whyHtml(x, ui.why);
     } else if (ui.sheet === "palette") {
@@ -695,8 +682,8 @@
         return '<button class="row-btn" data-act="daymode" data-mode="' + d[0] + '">' + d[1] + "</button>";
       }).join("");
     }
-    var soft = ui.sheet === "replace" ? " soft" : "", centre = ui.sheet === "why" ? " centre" : "";
-    return '<div class="scrim' + soft + '" data-act="closesheet"></div><div class="sheet' + soft + centre + '">' + body + '<button class="quiet" data-act="closesheet">Close</button></div>';
+    var full = ui.sheet === "why" ? " full" : "";
+    return '<div class="scrim" data-act="closesheet"></div><div class="sheet' + full + '">' + body + '<button class="quiet" data-act="closesheet">Close</button></div>';
   }
 
   // A web page cannot hide the browser's address bar by itself. Added to the home screen it opens without
@@ -1024,63 +1011,82 @@
     render();
   }
 
-  // Long press on a card: replace it, or every card on screen, with something else. The replacements come from
-  // the reserve on this screen. When the reserve runs out, a new set is asked for, leaving these out.
-  function startReplace(id) {
+  // Long press on a card: the full-screen info about it.
+  function startWhy(id) {
     var x = compute();
     var card = cardsFor(x).filter(function (c) { return c.id === id; })[0];
     if (!card || (card.tags && card.tags.kind === "quiet")) { return false; }
-    log.act("long_press", { card: card.id, option: card.option }, Date.now());
-    ui.replace = { id: id, text: card.text, option: card.option };
-    ui.sheet = "replace";
+    var t = Date.now();
+    log.act("long_press", { card: card.id, option: card.option }, t);
+    ui.why = id; ui.sheet = "why";
+    log.act("why_open", { card: id }, t);
     render();
     return true;
   }
-  function doReplace(all) {
-    var x = compute(), r = ui.replace, node = x.view.node;
-    ui.sheet = null; ui.replace = null;
-    if (!r || !node) { render(); return; }
+
+  // Each place on screen is a slot holding a carousel of cards: the one that was there, then whatever the reserve
+  // supplied each time it was replaced. Swipe right on a card (dir +1) moves its slot forward, left (-1) back.
+  // Swipe up and hold moves every slot forward, down and hold moves every slot back. Going back never needs the
+  // reserve. Going forward past the end takes the next unused reserve card; when the reserve is empty, a new set
+  // is asked for, leaving these out. Moving through the carousel is not a verdict on a card: it only records what
+  // was on screen and when (the replace event). Only running out of reserve counts the passed-over cards as declined.
+  function slotFor(sw, id) {
+    var k, s;
+    for (k in sw.slots) { if (sw.slots[k].chain.indexOf(id) >= 0) { return sw.slots[k]; } }
+    s = sw.slots[id] = { chain: [id], pos: 0 };
+    return s;
+  }
+  function stepCards(dir, onlyId) {
+    if (ui.sheet || ui.hold || ui.exiting || ui.screen !== "today" || ui.menu || S.dayMode) { return false; }
+    var x = compute(), node = x.view.node;
+    if (!node) { return false; }
     var vis = shownCards(x).filter(function (c) { return !(c.tags && c.tags.kind === "quiet"); });
-    var targets = all ? vis : vis.filter(function (c) { return c.id === r.id; });
-    if (!targets.length) { render(); return; }
-    var sw = swapOf(x) || (ui.swap = { view: x.view.id, map: {}, used: {}, fresh: {} });
-    var extras = cardsFor(x).slice(node.show || 0).filter(function (c) { return !sw.used[c.id]; });
-    var t = Date.now();
-    targets.forEach(function (c) {
-      offers.push({
-        t: t, slice: x.slice, lens: Object.assign({}, x.states), ctx: ctxSnap(x),
-        shown: vis.map(function (v) { return { o: v.option, a: isActive(v) }; }),
-        picked: null, rejected: c.option, reason: "replaced", source: test.minutes !== null ? "test" : "live"
-      });
-    });
-    if (modelOn()) {
-      recordModel({ declined: targets.map(function (c) { return { label: c.label || c.text, option: modelOption(c), reason: null }; }) }, x.m);
-      targets.forEach(function (c) { noteRecent("declined", c.label || c.text); });
-    }
-    if (extras.length >= targets.length) {
-      var out = [], inn = [];
+    var targets = onlyId ? vis.filter(function (c) { return c.id === onlyId; }) : vis;
+    if (!targets.length) { return false; }
+    var sw = swapOf(x) || (ui.swap = { view: x.view.id, slots: {}, used: {}, fresh: {} });
+    var t = Date.now(), out = [], inn = [], scope = onlyId ? "one" : "all";
+    var pairs = targets.map(function (c) { return { c: c, slot: slotFor(sw, c.id) }; });
+    if (dir < 0) {
+      pairs = pairs.filter(function (p) { return p.slot.pos > 0; });
+      if (!pairs.length) { return false; }
       sw.fresh = {};
-      targets.forEach(function (c, i) {
-        sw.map[c.id] = extras[i].id; sw.used[extras[i].id] = true; sw.fresh[extras[i].id] = true;
-        out.push(c.id); inn.push(extras[i].id);
+      pairs.forEach(function (p) {
+        out.push(p.slot.chain[p.slot.pos]); p.slot.pos -= 1; inn.push(p.slot.chain[p.slot.pos]); sw.fresh[inn[inn.length - 1]] = true;
       });
-      log.replace(t, all ? "all" : "one", out, inn);
-      ui.fresh = sw.fresh;
-      saveAll();
-      render();
-      ui.fresh = null;
-      return;
+      log.replace(t, scope, out, inn, "back");
+      ui.fresh = sw.fresh; saveAll(); render(); ui.fresh = null;
+      return true;
     }
-    log.act("reject_reason", { card: targets[0].id, option: targets[0].option, reason: "replaced" }, t);
-    if (modelOn()) { M.bundle = null; S.cursor = null; }
-    else {
+    var fresh = pairs.filter(function (p) { return p.slot.pos >= p.slot.chain.length - 1; });
+    var extras = cardsFor(x).slice(node.show || 0).filter(function (c) { return !sw.used[c.id]; });
+    if (extras.length >= fresh.length) {
+      var n = 0;
+      sw.fresh = {};
+      pairs.forEach(function (p) {
+        if (p.slot.pos >= p.slot.chain.length - 1) {
+          var e = extras[n++];
+          p.slot.chain.push(e.id); sw.used[e.id] = true;
+        }
+        out.push(p.slot.chain[p.slot.pos]); p.slot.pos += 1; inn.push(p.slot.chain[p.slot.pos]); sw.fresh[inn[inn.length - 1]] = true;
+      });
+      log.replace(t, scope, out, inn, "forward");
+      ui.fresh = sw.fresh; saveAll(); render(); ui.fresh = null;
+      return true;
+    }
+    log.act("reject_reason", { card: fresh[0].c.id, option: fresh[0].c.option, reason: "replaced" }, t);
+    if (modelOn()) {
+      recordModel({ declined: fresh.map(function (p) { return { label: p.c.label || p.c.text, option: modelOption(p.c), reason: null }; }) }, x.m);
+      fresh.forEach(function (p) { noteRecent("declined", p.c.label || p.c.text); });
+      M.bundle = null; S.cursor = null;
+    } else {
       var key = x.view.id;
-      targets.forEach(function (c) { key = sess.reject(key, c.option); });
+      fresh.forEach(function (p) { key = sess.reject(key, p.c.option); });
       S.cursor = { node: key, setAt: x.m };
     }
     ui.enterOnce = true;
     saveAll();
     render();
+    return true;
   }
 
   // Long press on the background: tell the app what is happening right now. Nothing on screen changes except the
@@ -1108,55 +1114,13 @@
     render();
   }
 
-  // Swipe left: a kind question first. "Not feeling it" or a few words, then the planner answers with a
-  // new set that leaves the option out for the rest of the day.
-  function startReject(id) {
-    var x = compute();
-    var card = cardsFor(x).filter(function (c) { return c.id === id; })[0];
-    if (!card || (card.tags && card.tags.kind === "quiet")) { return; }
-    log.act("swipe_left", { card: card.id, option: card.option }, Date.now());
-    ui.reject = { id: id, text: card.text, option: card.option, step: "ask" };
-    ui.sheet = "reject";
-    ui.draft = "";
-    render();
-  }
-
-  function doReject(reason, text) {
-    var x = compute();
-    var cards = shownCards(x);
-    var r = ui.reject;
-    var card = r && cardsFor(x).filter(function (c) { return c.id === r.id; })[0];
-    if (!card || !x.view.node) { ui.sheet = null; ui.reject = null; render(); return; }
-    log.act("reject_reason", { card: card.id, option: card.option, reason: reason, hasText: !!text }, Date.now());
-    offers.push({
-      t: Date.now(), slice: x.slice, lens: Object.assign({}, x.states), ctx: ctxSnap(x),
-      shown: cards.map(function (c) { return { o: c.option, a: isActive(c) }; }),
-      picked: null, rejected: card.option, reason: reason, source: test.minutes !== null ? "test" : "live"
-    });
-    if (text) {
-      var rn = { t: Date.now(), text: text, about: card.option };
-      notes.push(rn);
-      Sync.noteSend({ t: rn.t, text: text, kind: "reason", about: card.option });
-    }
-    if (modelOn()) {
-      var dlabel = card.label || card.text;
-      recordModel({ declined: [{ label: dlabel, option: modelOption(card), reason: text ? text.slice(0, 80) : null }] }, x.m);
-      noteRecent("declined", dlabel);
-      M.bundle = null; S.cursor = null;
-    } else { S.cursor = { node: sess.reject(x.view.id, card.option), setAt: x.m }; }
-    ui.sheet = null; ui.reject = null; ui.noteSent = false; ui.draft = "";
-    var gbox = document.querySelector(".mid .stack");
-    ui.boxHeight = gbox ? gbox.offsetHeight : 0;
-    ui.exiting = { cards: cards.filter(function (c) { return !(c.tags && c.tags.kind === "quiet"); }), goneId: card.id };
-    clearTimeout(exitTimer);
-    exitTimer = setTimeout(function () { ui.exiting = null; ui.enterOnce = true; render(); }, 450);
-    saveAll();
-    render();
-  }
-
-  // Swipe right (or tap) chooses. Swipe left rejects. Arrow keys do the same on a focused card.
-  var drag = null, swallowClick = false, pressTimer = null;
+  // Swipe right on a card replaces it, swipe left brings the one before back. Swipe up and hold replaces every card,
+  // swipe down and hold brings them all back. A long press opens the full-screen info. Tap chooses.
+  // Arrow keys do the same on a focused card: right and left for one card, up and down for all.
+  var drag = null, swallowClick = false, pressTimer = null, vg = null, lastTap = null;
   function cardEl(e) { return e.target && e.target.closest ? e.target.closest('button.card[data-act="pick"]') : null; }
+  function offCard(e) { return e.target && e.target.closest && !e.target.closest(".card, .testbar, .drawer, .chip, .bottom, .top, .sheet, .scrim, .menu, [data-act], textarea, input, select"); }
+  function canGesture() { return ui.screen === "today" && !ui.sheet && !ui.menu && !ui.hold && !ui.exiting && !ui.drawer && !S.dayMode; }
 
   app.addEventListener("pointerdown", function (e) {
     var el = cardEl(e);
@@ -1167,7 +1131,7 @@
     pressTimer = setTimeout(function () {
       if (drag !== pd || pd.moved) { return; }
       drag = null;
-      if (startReplace(pd.id)) { swallowClick = true; }
+      if (startWhy(pd.id)) { swallowClick = true; }
     }, 500);
   });
   app.addEventListener("pointermove", function (e) {
@@ -1195,15 +1159,47 @@
     if (!d.moved) { return; }
     swallowClick = true;
     setTimeout(function () { swallowClick = false; }, 60);
-    if (!cancelled && d.dx > 90) { pick(d.id, "swipe", d.dx); }
-    else if (!cancelled && d.dx < -90) { startReject(d.id); }
-    else { d.el.classList.remove("drag", "right", "left"); d.el.style.transform = ""; }
+    var done = false;
+    if (!cancelled && d.dx > 90) { done = stepCards(1, d.id); }
+    else if (!cancelled && d.dx < -90) { done = stepCards(-1, d.id); }
+    if (!done) { d.el.classList.remove("drag", "right", "left"); d.el.style.transform = ""; }
   }
   app.addEventListener("pointerup", function (e) { endDrag(e, false); });
   app.addEventListener("pointercancel", function (e) { endDrag(e, true); });
-  // Long press anywhere that is not a card or a control.
+
+  // Swipe up or down, then hold still: every card moves. Starts anywhere on the Today screen except controls.
+  app.addEventListener("pointerdown", function (e) {
+    if (vg) { clearTimeout(vg.timer); }
+    vg = null;
+    if (!canGesture() || e.target.closest(".testbar, .drawer, .chip, .bottom, .top, .sheet, .scrim, .menu") || (e.pointerType === "mouse" && e.button !== 0)) { return; }
+    vg = { x: e.clientX, y: e.clientY, ay: e.clientY, ax: e.clientX, pid: e.pointerId, dir: 0, fired: false, timer: null };
+  });
+  app.addEventListener("pointermove", function (e) {
+    if (!vg || e.pointerId !== vg.pid || vg.fired) { return; }
+    var dx = e.clientX - vg.x, dy = e.clientY - vg.y;
+    if (Math.abs(dy) < 60 || Math.abs(dy) < Math.abs(dx) * 1.5) { if (Math.abs(dx) > 40) { clearTimeout(vg.timer); vg = null; } return; }
+    var dir = dy < 0 ? 1 : -1;
+    if (dir !== vg.dir || Math.abs(e.clientY - vg.ay) > 14 || Math.abs(e.clientX - vg.ax) > 14) {
+      vg.dir = dir; vg.ax = e.clientX; vg.ay = e.clientY;
+      clearTimeout(vg.timer);
+      var mine = vg;
+      mine.timer = setTimeout(function () {
+        if (vg !== mine || mine.fired) { return; }
+        mine.fired = true; clearTimeout(pressTimer); drag = null;
+        swallowClick = true; setTimeout(function () { swallowClick = false; }, 400);
+        log.act(mine.dir > 0 ? "swipe_up" : "swipe_down", {}, Date.now());
+        stepCards(mine.dir);
+        try { if (navigator.vibrate) { navigator.vibrate(15); } } catch (err) { /* optional */ }
+      }, 350);
+    }
+    swallowClick = true;
+  });
+  function vgEnd() { if (vg) { clearTimeout(vg.timer); } vg = null; setTimeout(function () { swallowClick = false; }, 60); }
+  app.addEventListener("pointerup", vgEnd);
+  app.addEventListener("pointercancel", vgEnd);
+
+  // Long press anywhere that is not a card or a control: tell it what is happening right now.
   var bgTimer = null, bgDown = null;
-  function offCard(e) { return e.target && e.target.closest && !e.target.closest(".card, .testbar, .drawer, .chip, .bottom, .top, .sheet, .scrim, [data-act], textarea, input, select"); }
   app.addEventListener("pointerdown", function (e) {
     clearTimeout(bgTimer);
     if (!offCard(e) || ui.screen !== "today" || ui.sheet || ui.menu || (e.pointerType === "mouse" && e.button !== 0)) { return; }
@@ -1214,20 +1210,37 @@
   function bgEnd() { clearTimeout(bgTimer); bgDown = null; if (swallowClick) { setTimeout(function () { swallowClick = false; }, 60); } }
   app.addEventListener("pointerup", bgEnd);
   app.addEventListener("pointercancel", bgEnd);
+
+  // Double tap anywhere off the cards: the Tell it something sheet.
+  app.addEventListener("pointerup", function (e) {
+    if (!canGesture() || !offCard(e) || (e.pointerType === "mouse" && e.button !== 0) || (vg && vg.fired)) { lastTap = null; return; }
+    var now = Date.now();
+    if (lastTap && now - lastTap.t < 350 && Math.abs(e.clientX - lastTap.x) < 30 && Math.abs(e.clientY - lastTap.y) < 30) {
+      lastTap = null;
+      log.act("double_tap_bg", {}, Date.now());
+      ui.sheet = "note"; ui.noteSent = false;
+      swallowClick = true; setTimeout(function () { swallowClick = false; }, 400);
+      render();
+    } else { lastTap = { t: now, x: e.clientX, y: e.clientY }; }
+  });
+
   // Phones fire contextmenu at about the same moment as the press timer, and some cancel the pointer when it does,
   // which can clear the timer first. So the context menu counts as a long press too.
   app.addEventListener("contextmenu", function (e) {
     var el = cardEl(e);
     if (el || offCard(e)) { e.preventDefault(); }
     if (ui.sheet || ui.hold || ui.exiting) { return; }
-    if (el) { clearTimeout(pressTimer); drag = null; if (startReplace(el.getAttribute("data-id"))) { swallowClick = true; setTimeout(function () { swallowClick = false; }, 400); } }
+    if (el) { clearTimeout(pressTimer); drag = null; if (startWhy(el.getAttribute("data-id"))) { swallowClick = true; setTimeout(function () { swallowClick = false; }, 400); } }
     else if (offCard(e)) { clearTimeout(bgTimer); bgDown = null; if (startNow()) { swallowClick = true; setTimeout(function () { swallowClick = false; }, 400); } }
   });
   app.addEventListener("keydown", function (e) {
     var el = cardEl(e);
     if (!el || ui.hold || ui.exiting || ui.sheet) { return; }
-    if (e.key === "ArrowRight") { e.preventDefault(); pick(el.getAttribute("data-id"), "swipe", 0); }
-    else if (e.key === "ArrowLeft") { e.preventDefault(); startReject(el.getAttribute("data-id")); }
+    var id = el.getAttribute("data-id");
+    if (e.key === "ArrowRight") { e.preventDefault(); stepCards(1, id); }
+    else if (e.key === "ArrowLeft") { e.preventDefault(); stepCards(-1, id); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); stepCards(1); }
+    else if (e.key === "ArrowDown") { e.preventDefault(); stepCards(-1); }
   });
 
   document.addEventListener("visibilitychange", function () { if (ui.screen === "today") { syncLog(); } if (document.visibilityState === "hidden") { flushLog(); } });
@@ -1266,12 +1279,7 @@
     if (!el || el.disabled) { return; }
     var act = el.getAttribute("data-act");
     if (act === "pick") { pick(el.getAttribute("data-id"), "tap"); return; }
-    if (act === "why") { if (ui.sheet || ui.hold || ui.exiting) { return; } ui.why = el.getAttribute("data-id"); ui.sheet = "why"; log.act("why_open", { card: ui.why }, Date.now()); render(); return; }
     if (act === "nav") { goTo(el.getAttribute("data-to")); return; }
-    if (act === "rejectmore") { if (ui.reject) { ui.reject.step = "more"; render(); } return; }
-    if (act === "rejectquiet") { doReject("not_feeling_it", ""); return; }
-    if (act === "rejectsend") { var why = ui.draft.trim(); if (why) { doReject("more", why); } return; }
-    if (act === "replaceone" || act === "replaceall") { doReplace(act === "replaceall"); return; }
     if (act === "nowsend") { var doing = ui.draft.trim(); if (doing) { doNow(doing); } return; }
     if (act === "aboutsheet") {
       ui.sheet = "about"; ui.menu = false; ui.screen = "today"; ui.draft = ""; ui.about = { info: null, msg: "", busy: false };
@@ -1295,20 +1303,10 @@
       });
       return;
     }
-    if (act === "closesheet" && ui.sheet === "replace") {
-      // The replace sheet slides back down before it goes.
-      var shEl = app.querySelector(".sheet.soft"), scEl = app.querySelector(".scrim.soft");
-      if (ui.sliding) { return; }
-      if (shEl && scEl) {
-        ui.sliding = true; shEl.classList.add("out"); scEl.classList.add("out");
-        setTimeout(function () { ui.sliding = false; if (ui.sheet === "replace") { ui.sheet = null; ui.replace = null; render(); } }, 260);
-        return;
-      }
-    }
     if (act === "closesheet") {
       if (ui.sheet === "now") { log.act("now_cancel", {}, Date.now()); ui.now = false; }
       if (ui.sheet === "about") { ui.draft = ""; ui.about = null; }
-      ui.sheet = null; ui.noteSent = false; ui.reject = null; ui.replace = null; ui.why = null;
+      ui.sheet = null; ui.noteSent = false; ui.why = null;
     }
     else if (act === "notesheet") { ui.sheet = "note"; ui.noteSent = false; ui.menu = false; ui.screen = "today"; }
     else if (act === "palettesheet") { ui.sheet = "palette"; ui.menu = false; ui.screen = "today"; }

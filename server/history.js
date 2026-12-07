@@ -62,7 +62,8 @@ function entries(imps, idx, bankLabel) {
     const nowEv = ev.find((e) => e.type === "now");
     const decl = new Set(ev.filter((e) => e.type === "swipe_left" || (e.type === "reject_reason" && e.reason !== "replaced")).map((e) => e.card).filter(Boolean));
     const repl = new Set();
-    ev.filter((e) => e.type === "replace").forEach((e) => (e.out || []).forEach((c) => repl.add(c)));
+    // A carousel step: a card that went out and was brought back is not swapped out; it was only viewed.
+    ev.filter((e) => e.type === "replace").forEach((e) => { (e.out || []).forEach((c) => repl.add(c)); (e.in || []).forEach((c) => repl.delete(c)); });
     ev.filter((e) => e.type === "reject_reason" && e.reason === "replaced" && e.card).forEach((e) => repl.add(e.card));
     if (!pickEv && !nowEv && !decl.size && !repl.size && dwell < GLANCE_MS) { glanced++; continue; }
     const byCard = {}; r.cards.forEach((c) => { byCard[c.card] = c; });
@@ -160,7 +161,9 @@ function cardFates(r) {
     else if (e.type === "swipe_left" || (e.type === "reject_reason" && e.reason !== "replaced")) { if (fate[e.card] !== "picked") { fate[e.card] = "turned down"; } }
     else if (e.type === "reject_reason" && e.reason === "replaced") { if (fate[e.card] !== "picked") { fate[e.card] = "swapped out"; } }
   });
-  ev.filter((e) => e.type === "replace").forEach((e) => (e.out || []).forEach((c) => { if (c in fate && fate[c] !== "picked") { fate[c] = "swapped out"; } }));
+  const away = new Set();
+  ev.filter((e) => e.type === "replace").forEach((e) => { (e.out || []).forEach((c) => away.add(c)); (e.in || []).forEach((c) => away.delete(c)); });
+  away.forEach((c) => { if (c in fate && fate[c] !== "picked") { fate[c] = "swapped out"; } });
   return fate;
 }
 

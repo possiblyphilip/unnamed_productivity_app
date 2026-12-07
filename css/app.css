@@ -74,6 +74,8 @@ button.card:focus-visible, .pill:focus-visible, .row-btn:focus-visible, .integ:f
 
 .scrim { position: absolute; inset: 0; z-index: 20; border: 0; background: rgba(40, 50, 45, 0.45); }
 .sheet { position: absolute; left: 0; right: 0; bottom: 0; z-index: 21; background: var(--card); color: var(--card-ink); border-radius: 24px 24px 0 0; padding: 18px 16px calc(18px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 8px; }
+.sheet.full { top: 0; bottom: 0; left: 0; right: 0; height: auto; max-height: none; overflow-y: auto; border-radius: 0; padding: calc(24px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom)); z-index: 23; }
+.sheet.full .quiet { margin-top: auto; }
 .sheet.centre { top: 0; bottom: 0; left: 16px; right: 16px; margin: auto; height: fit-content; max-height: calc(100% - 64px); overflow-y: auto; border-radius: 24px; padding-bottom: 18px; }
 .sheet h2 { margin: 0 0 4px 4px; font-size: 1rem; font-weight: 700; }
 .row-btn { text-align: left; border: 0; background: var(--panel); color: var(--card-ink); border-radius: 16px; padding: 12px 14px; font-weight: 600; }
@@ -127,7 +129,7 @@ button.card:focus-visible, .pill:focus-visible, .row-btn:focus-visible, .integ:f
 .drawer .btns button { text-align: left; border: 1px solid #d8d3c9; background: #fff; border-radius: 8px; padding: 6px 9px; font-size: 13px; }
 .drawer p { color: #6b6760; font-size: 12px; margin: 8px 0 0; }
 
-.card { position: relative; touch-action: pan-y; -webkit-user-select: none; user-select: none; }
+.card { position: relative; touch-action: none; -webkit-user-select: none; user-select: none; }
 .card.drag { cursor: grabbing; z-index: 2; transition: none; }
 .card.right { background: var(--panel); }
 .card.left { background: #e4ded6; color: #8a857c; }
@@ -192,11 +194,5 @@ button.chip:active { background: var(--chip-line); }
 .card { -webkit-touch-callout: none; }
 
 /* Why-this button beside each leaf card */
-.cw { position: relative; }
-.cw .card { padding-right: 56px; }
-.info { position: absolute; top: 50%; right: 4px; transform: translateY(-50%); width: 44px; height: 44px; border: 0; background: transparent; color: var(--card-ink); font: italic 700 0.95rem Georgia, serif; border-radius: 50%; display: flex; align-items: center; justify-content: center; z-index: 3; }
-.info::before { content: ""; position: absolute; width: 24px; height: 24px; border: 1.5px solid currentColor; border-radius: 50%; opacity: 0.55; }
-.info:focus-visible { outline: 3px solid var(--ink); outline-offset: -4px; }
-.card.drag + .info, .card.away + .info, .card.right + .info, .card.left + .info, .card.slide-right + .info { opacity: 0; pointer-events: none; }
 .sheet .why-row { display: flex; gap: 12px; padding: 6px 4px; font-size: 0.95rem; line-height: 1.4; }
 .sheet .why-row b { flex: 0 0 76px; font-weight: 700; }
