@@ -196,3 +196,7 @@ button.chip:active { background: var(--chip-line); }
 /* Why-this button beside each leaf card */
 .sheet .why-row { display: flex; gap: 12px; padding: 6px 4px; font-size: 0.95rem; line-height: 1.4; }
 .sheet .why-row b { flex: 0 0 76px; font-weight: 700; }
+
+.addmore { display: block; width: 100%; border: 2px solid currentColor; border-radius: 18px; background: transparent; color: var(--ink); opacity: 0.55; padding: 13px 18px; min-height: 52px; font-size: 1rem; font-weight: 600; text-align: center; flex-shrink: 0; }
+.addmore:active { opacity: 0.8; }
+.addmore:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }

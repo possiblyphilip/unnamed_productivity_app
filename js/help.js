@@ -27,6 +27,8 @@
         text: "Replace every card at once. Swipe down and hold to bring the earlier set back, if you liked it better or it was a mistake. On a keyboard, use the up and down arrows." },
       { title: "Press and hold a card", keys: ["g:long_press"],
         text: "Opens a full screen about the card: what it is toward, what it does for you, how long it takes, and anything it learned from your past picks. Tap Close to come back." },
+      { title: "Another option", keys: ["a:addone"],
+        text: "The dashed button under the cards. Tap it to add one more card, keeping the ones already there. Swiping up and down still works on all of them." },
       { title: "Go back", keys: ["g:back"],
         text: "Inside a category, tap the empty background to go back out." },
       { title: "Double tap the background", keys: ["g:double_tap_bg"],

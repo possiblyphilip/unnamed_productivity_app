@@ -375,15 +375,23 @@
   // What is on screen: the first `show` cards, with any the person has replaced swapped for one from the reserve
   // (the cards after the first `show`). Nothing else is shown.
   function swapOf(x) { return ui.swap && ui.swap.view === x.view.id ? ui.swap : null; }
+  function newSwap(x) { return (ui.swap = { view: x.view.id, slots: {}, used: {}, fresh: {}, added: [] }); }
+  // Reserve cards not yet on screen. "Another option" takes the next one and keeps everything already shown.
+  function reserveLeft(x) {
+    var node = x.view.node, sw = swapOf(x);
+    if (!node || !node.show) { return []; }
+    return cardsFor(x).slice(node.show).filter(function (c) { return !(sw && sw.used[c.id]); });
+  }
   function shownCards(x) {
     var all = cardsFor(x), node = x.view.node;
     if (!node || !node.show) { return all; }
     var sw = swapOf(x), byId = {};
     all.forEach(function (c) { byId[c.id] = c; });
-    return all.slice(0, node.show).map(function (c) {
-      var slot = sw && sw.slots[c.id];
-      return (slot && byId[slot.chain[slot.pos]]) || c;
-    });
+    var ids = all.slice(0, node.show).map(function (c) { return c.id; }).concat(sw && sw.added ? sw.added : []);
+    return ids.map(function (id) {
+      var slot = sw && sw.slots[id];
+      return byId[slot ? slot.chain[slot.pos] : id];
+    }).filter(Boolean);
   }
 
   function operational(x) {
@@ -541,7 +549,7 @@
       if (c.tags && c.tags.kind === "quiet") { return '<div class="card still">' + esc(c.text) + "</div>"; }
       var btn = '<button class="card' + (ui.fresh && ui.fresh[c.id] ? " fresh" : "") + '" data-act="pick" data-id="' + esc(c.id) + '">' + esc(c.text) + "</button>";
       return btn;
-    }).join("") + "</div>";
+    }).join("") + "</div>" + (reserveLeft(x).length ? '<button type="button" class="addmore" data-act="addone">Another option</button>' : "");
   }
 
   // Which section of the stats screen a chip opens onto.
@@ -1038,6 +1046,18 @@
     s = sw.slots[id] = { chain: [id], pos: 0 };
     return s;
   }
+  // Tap "Another option": one more card from the reserve joins the ones on screen. Replace-all and its undo treat it
+  // like any other card.
+  function addOne() {
+    if (ui.sheet || ui.hold || ui.exiting || ui.screen !== "today" || ui.menu || S.dayMode) { return; }
+    var x = compute(), extra = reserveLeft(x)[0];
+    if (!extra) { return; }
+    var sw = swapOf(x) || newSwap(x);
+    sw.used[extra.id] = true; sw.added.push(extra.id);
+    sw.fresh = {}; sw.fresh[extra.id] = true;
+    log.replace(Date.now(), "add", [], [extra.id], "forward");
+    ui.fresh = sw.fresh; saveAll(); render(); ui.fresh = null;
+  }
   // A whole screen put aside by a replace-all that needed a new set, so swiping down can bring it back.
   function snapScreen(x) { return { cursor: S.cursor ? Object.assign({}, S.cursor) : null, bundle: M.bundle, swap: ui.swap, setAt: x.m }; }
   function restoreScreen(e) {
@@ -1051,7 +1071,7 @@
     var vis = shownCards(x).filter(function (c) { return !(c.tags && c.tags.kind === "quiet"); });
     var targets = onlyId ? vis.filter(function (c) { return c.id === onlyId; }) : vis;
     if (!targets.length) { return false; }
-    var sw = swapOf(x) || (ui.swap = { view: x.view.id, slots: {}, used: {}, fresh: {} });
+    var sw = swapOf(x) || newSwap(x);
     var t = Date.now(), out = [], inn = [], scope = onlyId ? "one" : "all";
     var pairs = targets.map(function (c) { return { c: c, slot: slotFor(sw, c.id) }; });
     if (dir < 0) {
@@ -1328,6 +1348,7 @@
     if (!el || el.disabled) { return; }
     var act = el.getAttribute("data-act");
     if (act === "pick") { pick(el.getAttribute("data-id"), "tap"); return; }
+    if (act === "addone") { addOne(); return; }
     if (act === "nav") { goTo(el.getAttribute("data-to")); return; }
     if (act === "nowsend") { var doing = ui.draft.trim(); if (doing) { doNow(doing); } return; }
     if (act === "aboutsheet") {
