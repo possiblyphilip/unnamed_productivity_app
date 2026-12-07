@@ -552,7 +552,7 @@
       if (c.tags && c.tags.kind === "quiet") { return '<div class="card still">' + esc(c.text) + "</div>"; }
       var btn = '<button class="card' + (ui.fresh && ui.fresh[c.id] ? " fresh" : "") + '" data-act="pick" data-id="' + esc(c.id) + '">' + esc(c.text) + "</button>";
       return btn;
-    }).join("") + "</div>" + (reserveLeft(x).length ? '<button type="button" class="addmore" data-act="addone">Another option</button>' : "");
+    }).join("") + "</div>" + addMoreHtml(x);
   }
 
   // Which section of the stats screen a chip opens onto.
@@ -1049,12 +1049,79 @@
     s = sw.slots[id] = { chain: [id], pos: 0 };
     return s;
   }
+  function addMoreHtml(x) {
+    if (!x.view.node || !x.view.node.show) { return ""; }
+    if (ui.extraBusy) { return '<button type="button" class="addmore" disabled>Finding another option\u2026</button>'; }
+    return '<button type="button" class="addmore" data-act="addone">' + (ui.extraMsg ? esc(ui.extraMsg) : "Another option") + "</button>";
+  }
+
+  // The cards of another screen in the up and down carousel (the ones a swipe put aside, or the one a swipe would
+  // bring), so "Another option" can borrow one when this screen has no spare. Categories are not borrowed: a card
+  // that is picked here needs a screen of its own below it.
+  function viewOf(bun, cursor, m, ensure) {
+    var cur = cursor && cursor.node ? cursor : { node: bun.root, setAt: 0 };
+    return Model.advance(bun, cur, m, ensure);
+  }
+  function borrowable(cards, onScreen) {
+    return cards.filter(function (c) { return c && !c.opens && !(c.tags && c.tags.kind === "quiet") && onScreen.indexOf(c.text) < 0; })[0] || null;
+  }
+  function borrowFrom(x) {
+    var node = x.view.node, onScreen = x.view.cards.map(function (c) { return c.text; }), found = null, foreign = false;
+    var snaps = ui.fwd.slice().reverse().concat(ui.trail.slice().reverse());
+    snaps.forEach(function (sn) {
+      if (found || !sn.bundle && modelOn()) { return; }
+      var bun = modelOn() ? sn.bundle : bundle, v = viewOf(bun, sn.cursor, x.m, modelOn() ? null : sess.ensure);
+      if (!v.node) { return; }
+      var c = borrowable(v.cards.slice(0, v.node.show || v.cards.length), onScreen);
+      if (c) { found = c; foreign = modelOn() && bun !== bundle; }
+    });
+    if (!found && !modelOn() && sess) {
+      // The screen a swipe up would bring: planned now, not shown.
+      var key = x.view.id;
+      shownCards(x).forEach(function (c) { key = sess.reject(key, c.option); });
+      var v2 = viewOf(bundle, { node: key, setAt: x.m }, x.m, sess.ensure);
+      if (v2.node) { found = borrowable(v2.cards.slice(0, v2.node.show || v2.cards.length), onScreen); }
+    }
+    if (!found) { return false; }
+    var id = found.id;
+    if (foreign) { id = "x" + Date.now().toString(36); bundle.cards[id] = Object.assign({}, found, { id: id }); }
+    if (node.cards.indexOf(id) < 0) { node.cards.push(id); }
+    return true;
+  }
+  // No spare and nothing to borrow from the other screens: on a model-written screen, ask for another screen and take
+  // a card from it, keeping this one as it is.
+  function borrowFromServer(x) {
+    ui.extraBusy = true; render();
+    var vid = x.view.id;
+    Sync.nextScreen(modelBody(modelNow(x.m))).then(function (b) {
+      ui.extraBusy = false;
+      var cur = compute();
+      if (cur.view.id !== vid) { render(); return; }
+      var rn = b.nodes[b.root], onScreen = cur.view.cards.map(function (c) { return c.text; });
+      var c = borrowable(rn.cards.map(function (id) { return b.cards[id]; }), onScreen);
+      if (!c) { noMore(); return; }
+      var id = "x" + Date.now().toString(36);
+      bundle.cards[id] = Object.assign({}, c, { id: id });
+      cur.view.node.cards.push(id);
+      addOne();
+    }, function () { ui.extraBusy = false; noMore("Could not get one"); });
+  }
+  function noMore(msg) {
+    ui.extraMsg = msg || "No more options"; render();
+    setTimeout(function () { ui.extraMsg = ""; render(); }, 2500);
+  }
+
   // Tap "Another option": one more card from the reserve joins the ones on screen. Replace-all and its undo treat it
   // like any other card.
   function addOne() {
     if (ui.sheet || ui.hold || ui.exiting || ui.screen !== "today" || ui.menu || S.dayMode) { return; }
+    if (ui.extraBusy) { return; }
     var x = compute(), extra = reserveLeft(x)[0];
-    if (!extra) { return; }
+    if (!extra && x.view.node && x.view.node.show) {
+      if (borrowFrom(x)) { x = compute(); extra = reserveLeft(x)[0]; }
+      else if (modelOn()) { borrowFromServer(x); return; }
+    }
+    if (!extra) { noMore(); return; }
     var sw = swapOf(x) || newSwap(x);
     sw.used[extra.id] = true; sw.added.push(extra.id);
     sw.fresh = {}; sw.fresh[extra.id] = true;
