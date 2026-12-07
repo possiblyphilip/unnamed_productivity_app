@@ -179,7 +179,7 @@
   }
   applyPalette();
 
-  var ui = { diag: null, sheet: null, menu: false, screen: "today", drawer: false, draft: "", noteSent: false, calMsg: "", hold: false, exiting: null, enterOnce: false, titleNew: false, swap: null, fresh: null, now: false };
+  var ui = { diag: null, sheet: null, menu: false, screen: "today", drawer: false, draft: "", noteSent: false, calMsg: "", hold: false, exiting: null, enterOnce: false, titleNew: false, swap: null, trail: [], fwd: [], fresh: null, now: false };
   var holdTimer = null;
   var exitTimer = null;
   var live = { weather: [], sunrise: "07:00", sunset: "17:00", calendar: [], other: [], allDay: [], cals: [], calFailed: [], calState: "", place: null, moon: Ctx.moonFor(new Date()) };
@@ -945,6 +945,7 @@
   }
 
   function pick(id, how, dx) {
+    ui.trail = []; ui.fwd = [];
     var x = compute();
     var cards = shownCards(x);
     var card = cardsFor(x).filter(function (c) { return c.id === id; })[0];
@@ -1000,6 +1001,7 @@
 
   // "More options" and "Back" only move the cursor to another node the planner already made.
   function goTo(which) {
+    ui.trail = []; ui.fwd = [];
     if (ui.hold || ui.exiting || ui.sheet) { return; }
     var x = compute();
     var to = x.view.node && x.view.node.children[which];
@@ -1036,6 +1038,12 @@
     s = sw.slots[id] = { chain: [id], pos: 0 };
     return s;
   }
+  // A whole screen put aside by a replace-all that needed a new set, so swiping down can bring it back.
+  function snapScreen(x) { return { cursor: S.cursor ? Object.assign({}, S.cursor) : null, bundle: M.bundle, swap: ui.swap, setAt: x.m }; }
+  function restoreScreen(e) {
+    M.seq += 1; M.loading = false; M.error = "";
+    M.bundle = e.bundle; S.cursor = e.cursor; ui.swap = e.swap;
+  }
   function stepCards(dir, onlyId) {
     if (ui.sheet || ui.hold || ui.exiting || ui.screen !== "today" || ui.menu || S.dayMode) { return false; }
     var x = compute(), node = x.view.node;
@@ -1048,7 +1056,15 @@
     var pairs = targets.map(function (c) { return { c: c, slot: slotFor(sw, c.id) }; });
     if (dir < 0) {
       pairs = pairs.filter(function (p) { return p.slot.pos > 0; });
-      if (!pairs.length) { return false; }
+      if (!pairs.length) {
+        // Down and hold with nothing to step back to on this screen: return to the screen before the last whole replacement.
+        if (onlyId || !ui.trail.length) { return false; }
+        ui.fwd.push(snapScreen(x));
+        restoreScreen(ui.trail.pop());
+        log.act("replace", { scope: "all", out: [], in: [], dir: "back", screen: true }, t);
+        saveAll(); ui.enterOnce = true; render();
+        return true;
+      }
       sw.fresh = {};
       pairs.forEach(function (p) {
         out.push(p.slot.chain[p.slot.pos]); p.slot.pos -= 1; inn.push(p.slot.chain[p.slot.pos]); sw.fresh[inn[inn.length - 1]] = true;
@@ -1073,6 +1089,15 @@
       ui.fresh = sw.fresh; saveAll(); render(); ui.fresh = null;
       return true;
     }
+    if (!onlyId && ui.fwd.length) {
+      // Up and hold again after going back: the screen that was put aside comes back instead of a new one.
+      ui.trail.push(snapScreen(x));
+      restoreScreen(ui.fwd.pop());
+      log.act("replace", { scope: "all", out: [], in: [], dir: "forward", screen: true }, t);
+      saveAll(); ui.enterOnce = true; render();
+      return true;
+    }
+    ui.trail.push(snapScreen(x)); ui.fwd = [];
     log.act("reject_reason", { card: fresh[0].c.id, option: fresh[0].c.option, reason: "replaced" }, t);
     if (modelOn()) {
       recordModel({ declined: fresh.map(function (p) { return { label: p.c.label || p.c.text, option: modelOption(p.c), reason: null }; }) }, x.m);
