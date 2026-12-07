@@ -1199,10 +1199,27 @@
     if (!canGesture() || e.target.closest(".testbar, .drawer, .chip, .bottom, .top, .sheet, .scrim, .menu") || (e.pointerType === "mouse" && e.button !== 0)) { return; }
     vg = { x: e.clientX, y: e.clientY, ay: e.clientY, ax: e.clientX, pid: e.pointerId, dir: 0, fired: false, timer: null };
   });
+  // While the finger is going up or down, every card follows it by up to half a card height, so it is clear that
+  // holding will replace them all. They settle back if the finger lets go first.
+  function lift(dy) {
+    var cards = app.querySelectorAll(".stack button.card");
+    if (!cards.length) { return; }
+    var max = cards[0].offsetHeight / 2, v = Math.max(-max, Math.min(max, dy * 0.6));
+    Array.prototype.forEach.call(cards, function (c) { c.style.transition = "none"; c.style.transform = "translateY(" + v + "px)"; });
+  }
+  function unlift() {
+    var cards = app.querySelectorAll(".stack button.card");
+    Array.prototype.forEach.call(cards, function (c) {
+      c.style.transition = "transform 0.2s ease"; c.style.transform = "";
+      setTimeout(function () { c.style.transition = ""; }, 240);
+    });
+  }
   app.addEventListener("pointermove", function (e) {
     if (!vg || e.pointerId !== vg.pid || vg.fired) { return; }
     var dx = e.clientX - vg.x, dy = e.clientY - vg.y;
-    if (Math.abs(dy) < 60 || Math.abs(dy) < Math.abs(dx) * 1.5) { if (Math.abs(dx) > 40) { clearTimeout(vg.timer); vg = null; } return; }
+    if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx) * 1.5) { vg.lifted = true; lift(dy); }
+    else if (vg.lifted) { vg.lifted = false; unlift(); }
+    if (Math.abs(dy) < 60 || Math.abs(dy) < Math.abs(dx) * 1.5) { clearTimeout(vg.timer); vg.dir = 0; if (Math.abs(dx) > 40) { clearTimeout(vg.timer); if (vg.lifted) { unlift(); } vg = null; } return; }
     var dir = dy < 0 ? 1 : -1;
     if (dir !== vg.dir || Math.abs(e.clientY - vg.ay) > 14 || Math.abs(e.clientX - vg.ax) > 14) {
       vg.dir = dir; vg.ax = e.clientX; vg.ay = e.clientY;
@@ -1214,12 +1231,13 @@
         swallowClick = true; setTimeout(function () { swallowClick = false; }, 400);
         log.act(mine.dir > 0 ? "swipe_up" : "swipe_down", {}, Date.now());
         stepCards(mine.dir);
+        unlift();
         try { if (navigator.vibrate) { navigator.vibrate(15); } } catch (err) { /* optional */ }
       }, 350);
     }
     swallowClick = true;
   });
-  function vgEnd() { if (vg) { clearTimeout(vg.timer); } vg = null; setTimeout(function () { swallowClick = false; }, 60); }
+  function vgEnd() { if (vg) { clearTimeout(vg.timer); if (vg.lifted) { unlift(); } } vg = null; setTimeout(function () { swallowClick = false; }, 60); }
   app.addEventListener("pointerup", vgEnd);
   app.addEventListener("pointercancel", vgEnd);
 
