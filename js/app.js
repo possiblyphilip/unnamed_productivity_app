@@ -1056,40 +1056,53 @@
   }
 
   // The cards of another screen in the up and down carousel (the ones a swipe put aside, or the one a swipe would
-  // bring), so "Another option" can borrow one when this screen has no spare. Categories are not borrowed: a card
-  // that is picked here needs a screen of its own below it.
+  // bring), so "Another option" can take the first one not already on screen: the next one down.
   function viewOf(bun, cursor, m, ensure) {
     var cur = cursor && cursor.node ? cursor : { node: bun.root, setAt: 0 };
     return Model.advance(bun, cur, m, ensure);
   }
   function borrowable(cards, onScreen) {
-    return cards.filter(function (c) { return c && !c.opens && !(c.tags && c.tags.kind === "quiet") && onScreen.indexOf(c.text) < 0; })[0] || null;
+    return cards.filter(function (c) { return c && !(c.tags && c.tags.kind === "quiet") && onScreen.indexOf(c.text) < 0; })[0] || null;
+  }
+  // Copies a card from another bundle into this screen, with the screens below it so picking it still goes somewhere.
+  function graftCard(src, parent, cid, target, pre) {
+    var nid = pre + cid;
+    bundle.cards[nid] = Object.assign({}, src.cards[cid], { id: nid });
+    target.cards.push(nid);
+    var cn = parent.children && parent.children["picked:" + cid], child = cn && src.nodes[cn];
+    if (!child) { return; }
+    var copy = Object.assign({}, child, { id: pre + cn, cards: [], children: { expired: null } });
+    bundle.nodes[copy.id] = copy;
+    target.children["picked:" + nid] = copy.id;
+    child.cards.forEach(function (gc) { graftCard(src, child, gc, copy, pre); });
   }
   function borrowFrom(x) {
-    var node = x.view.node, onScreen = x.view.cards.map(function (c) { return c.text; }), found = null, foreign = false;
+    var node = x.view.node, onScreen = x.view.cards.map(function (c) { return c.text; }), hit = null;
     var snaps = ui.fwd.slice().reverse().concat(ui.trail.slice().reverse());
     snaps.forEach(function (sn) {
-      if (found || !sn.bundle && modelOn()) { return; }
+      if (hit || (modelOn() && !sn.bundle)) { return; }
       var bun = modelOn() ? sn.bundle : bundle, v = viewOf(bun, sn.cursor, x.m, modelOn() ? null : sess.ensure);
       if (!v.node) { return; }
       var c = borrowable(v.cards.slice(0, v.node.show || v.cards.length), onScreen);
-      if (c) { found = c; foreign = modelOn() && bun !== bundle; }
+      if (c) { hit = { card: c, bun: bun, parent: v.node }; }
     });
-    if (!found && !modelOn() && sess) {
+    if (!hit && !modelOn() && sess) {
       // The screen a swipe up would bring: planned now, not shown.
       var key = x.view.id;
       shownCards(x).forEach(function (c) { key = sess.reject(key, c.option); });
       var v2 = viewOf(bundle, { node: key, setAt: x.m }, x.m, sess.ensure);
-      if (v2.node) { found = borrowable(v2.cards.slice(0, v2.node.show || v2.cards.length), onScreen); }
+      if (v2.node) {
+        var c2 = borrowable(v2.cards.slice(0, v2.node.show || v2.cards.length), onScreen);
+        if (c2) { hit = { card: c2, bun: bundle, parent: v2.node }; }
+      }
     }
-    if (!found) { return false; }
-    var id = found.id;
-    if (foreign) { id = "x" + Date.now().toString(36); bundle.cards[id] = Object.assign({}, found, { id: id }); }
-    if (node.cards.indexOf(id) < 0) { node.cards.push(id); }
+    if (!hit) { return false; }
+    if (hit.bun === bundle) { if (node.cards.indexOf(hit.card.id) < 0) { node.cards.push(hit.card.id); } }
+    else { graftCard(hit.bun, hit.parent, hit.card.id, node, "x" + Date.now().toString(36) + "_"); }
     return true;
   }
-  // No spare and nothing to borrow from the other screens: on a model-written screen, ask for another screen and take
-  // a card from it, keeping this one as it is.
+  // No spare and nothing in the other screens yet: on a model-written screen, ask for the next screen and take its
+  // first new card, keeping this screen as it is.
   function borrowFromServer(x) {
     ui.extraBusy = true; render();
     var vid = x.view.id;
@@ -1100,9 +1113,7 @@
       var rn = b.nodes[b.root], onScreen = cur.view.cards.map(function (c) { return c.text; });
       var c = borrowable(rn.cards.map(function (id) { return b.cards[id]; }), onScreen);
       if (!c) { noMore(); return; }
-      var id = "x" + Date.now().toString(36);
-      bundle.cards[id] = Object.assign({}, c, { id: id });
-      cur.view.node.cards.push(id);
+      graftCard(b, rn, c.id, cur.view.node, "x" + Date.now().toString(36) + "_");
       addOne();
     }, function () { ui.extraBusy = false; noMore("Could not get one"); });
   }
@@ -1294,13 +1305,13 @@
   // While the finger is going up or down, every card follows it by up to half a card height, so it is clear that
   // holding will replace them all. They settle back if the finger lets go first.
   function lift(dy) {
-    var cards = app.querySelectorAll(".stack button.card, .addmore");
-    if (!cards.length) { return; }
-    var max = cards[0].offsetHeight / 2, v = Math.max(-max, Math.min(max, dy * 0.6));
+    var cards = app.querySelectorAll(".mid > *"), first = app.querySelector(".stack .card");
+    if (!cards.length || !first) { return; }
+    var max = first.offsetHeight / 2, v = Math.max(-max, Math.min(max, dy * 0.6));
     Array.prototype.forEach.call(cards, function (c) { c.style.transition = "none"; c.style.transform = "translateY(" + v + "px)"; });
   }
   function unlift() {
-    var cards = app.querySelectorAll(".stack button.card, .addmore");
+    var cards = app.querySelectorAll(".mid > *");
     Array.prototype.forEach.call(cards, function (c) {
       c.style.transition = "transform 0.2s ease"; c.style.transform = "";
       setTimeout(function () { c.style.transition = ""; }, 240);
