@@ -1051,6 +1051,9 @@
   }
   function addMoreHtml(x) {
     if (!x.view.node || !x.view.node.show) { return ""; }
+    // Once a card has been added to this set, the button is gone: it shows once per set of cards.
+    var sw = swapOf(x);
+    if (sw && sw.added && sw.added.length) { return ""; }
     if (ui.extraBusy) { return '<button type="button" class="addmore" disabled>Finding another option\u2026</button>'; }
     return '<button type="button" class="addmore" data-act="addone">' + (ui.extraMsg ? esc(ui.extraMsg) : "Another option") + "</button>";
   }
