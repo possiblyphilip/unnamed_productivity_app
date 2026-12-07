@@ -505,6 +505,9 @@
       var renew = Sync.calendar.status() === "needs_reconnect";
       text = renew ? "Your calendar sign-in has run out. Reconnect it so suggestions keep working around your day." : "Connect your calendar so suggestions work around what is already planned.";
       act = "calconnect"; label = renew ? "Reconnect calendar" : "Connect calendar";
+    } else if (what === "loc" && ui.locTried === "asked") {
+      // Tapped, and the browser is still finding the position: show it straight away instead of looking unresponsive.
+      return '<div class="setup"><p>Finding your location. Your browser may ask you to allow it.</p><div class="actions"><button type="button" class="pill" disabled>Finding your location\u2026</button></div></div>';
     } else if (what === "loc") {
       text = ui.locTried === "failed"
         ? "Your location did not come through. Allow location for this site in your browser settings, then tap again."
@@ -1224,13 +1227,13 @@
   // While the finger is going up or down, every card follows it by up to half a card height, so it is clear that
   // holding will replace them all. They settle back if the finger lets go first.
   function lift(dy) {
-    var cards = app.querySelectorAll(".stack button.card");
+    var cards = app.querySelectorAll(".stack button.card, .addmore");
     if (!cards.length) { return; }
     var max = cards[0].offsetHeight / 2, v = Math.max(-max, Math.min(max, dy * 0.6));
     Array.prototype.forEach.call(cards, function (c) { c.style.transition = "none"; c.style.transform = "translateY(" + v + "px)"; });
   }
   function unlift() {
-    var cards = app.querySelectorAll(".stack button.card");
+    var cards = app.querySelectorAll(".stack button.card, .addmore");
     Array.prototype.forEach.call(cards, function (c) {
       c.style.transition = "transform 0.2s ease"; c.style.transform = "";
       setTimeout(function () { c.style.transition = ""; }, 240);
@@ -1319,7 +1322,7 @@
     live.moon = Ctx.moonFor(new Date());
     Ctx.locate().then(function (place) {
       live.place = place;
-      if (ui.locTried) { ui.locTried = place.label === "your location" ? "" : "failed"; }
+      if (ui.locTried) { ui.locTried = place.label === "your location" ? "" : "failed"; render(); }
       return Ctx.loadWeather(place);
     }).then(function (w) {
       live.weather = w.weather; live.sunrise = w.sunrise; live.sunset = w.sunset;
