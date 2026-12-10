@@ -956,7 +956,7 @@
   }
 
   function pick(id, how, dx) {
-    ui.trail = []; ui.fwd = [];
+    ui.trail = []; ui.fwd = []; ui.addUsed = false;
     var x = compute();
     var cards = shownCards(x);
     var card = cardsFor(x).filter(function (c) { return c.id === id; })[0];
@@ -1012,7 +1012,7 @@
 
   // "More options" and "Back" only move the cursor to another node the planner already made.
   function goTo(which) {
-    ui.trail = []; ui.fwd = [];
+    ui.trail = []; ui.fwd = []; ui.addUsed = false;
     if (ui.hold || ui.exiting || ui.sheet) { return; }
     var x = compute();
     var to = x.view.node && x.view.node.children[which];
@@ -1051,9 +1051,8 @@
   }
   function addMoreHtml(x) {
     if (!x.view.node || !x.view.node.show) { return ""; }
-    // Once a card has been added to this set, the button is gone: it shows once per set of cards.
-    var sw = swapOf(x);
-    if (sw && sw.added && sw.added.length) { return ""; }
+    // Once a card has been added the button is gone, through any swiping up or down, until something is picked.
+    if (ui.addUsed) { return ""; }
     if (ui.extraBusy) { return '<button type="button" class="addmore" disabled>Finding another option\u2026</button>'; }
     return '<button type="button" class="addmore" data-act="addone">' + (ui.extraMsg ? esc(ui.extraMsg) : "Another option") + "</button>";
   }
@@ -1137,16 +1136,23 @@
     }
     if (!extra) { noMore(); return; }
     var sw = swapOf(x) || newSwap(x);
+    ui.addUsed = true;
     sw.used[extra.id] = true; sw.added.push(extra.id);
     sw.fresh = {}; sw.fresh[extra.id] = true;
     log.replace(Date.now(), "add", [], [extra.id], "forward");
     ui.fresh = sw.fresh; saveAll(); render(); ui.fresh = null;
   }
   // A whole screen put aside by a replace-all that needed a new set, so swiping down can bring it back.
-  function snapScreen(x) { return { cursor: S.cursor ? Object.assign({}, S.cursor) : null, bundle: M.bundle, swap: ui.swap, setAt: x.m }; }
+  function snapScreen(x) { return { cursor: S.cursor ? Object.assign({}, S.cursor) : null, bundle: M.bundle, swap: ui.swap, setAt: x.m, ids: x.view.node ? x.view.node.cards.slice() : null }; }
   function restoreScreen(e) {
     M.seq += 1; M.loading = false; M.error = "";
     M.bundle = e.bundle; S.cursor = e.cursor; ui.swap = e.swap;
+    // The built-in planner plans again after a screen is turned down, so the same screen can come back with other
+    // cards. Put back the ones that were there.
+    if (!modelOn() && e.ids) {
+      var x2 = compute(), n2 = x2.view.node;
+      if (n2 && n2.cards.join() !== e.ids.join() && e.ids.every(function (id) { return bundle.cards[id]; })) { n2.cards = e.ids.slice(); }
+    }
   }
   function stepCards(dir, onlyId) {
     if (ui.sheet || ui.hold || ui.exiting || ui.screen !== "today" || ui.menu || S.dayMode) { return false; }
